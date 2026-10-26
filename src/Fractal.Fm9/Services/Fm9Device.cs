@@ -193,7 +193,7 @@ namespace Fractal.Fm9
 			return (await StoreCapturedAsync(read.Path, slot, captured, cancellationToken), read.Path);
 		}
 
-		// Stores a file read from the edit buffer; the unsaved-edits guard accepts the buffer if it still matches the capture.
+		// Stores a file read from the edit buffer, refused unless the buffer still matches the capture and its preset is showing.
 		public Task<Fm9StoreResult> StoreCapturedAsync(string path, int slot, Fm9PresetDump? captured, CancellationToken cancellationToken) =>
 			StoreAsync(path, slot, captured, cancellationToken);
 
@@ -209,21 +209,109 @@ namespace Fractal.Fm9
 			{
 				await CheckFirmwareAsync(transport, token);
 				Fm9Status status = await StatusAsync(transport, token);
-				await CheckBufferAsync(transport, status, token, captured);
-				Directory.CreateDirectory(_settings.BackupFolder);
-				string report = Path.Combine(_settings.BackupFolder, $"fm9-preset-{slot}-store-{Stamp()}.json");
-				Fm9StoredPresetReplacer replacer = new(transport, slot, _settings.Midi.Channel)
-				{
-					Wait = Wait,
-					KeepEvidence = _settings.Safeguards.BackupBeforeStore,
-					VerifyStoredReadback = _settings.Safeguards.VerifyAfterStore
-				};
-				Fm9StoredPresetReplacementReport done = await replacer.ReplaceAsync(file, null, _settings.BackupFolder, report, token);
-				return new Fm9StoreResult(slot, Fm9PresetDump.Parse(File.ReadAllBytes(file)).PresetName, done.OriginalPresetName,
-					string.IsNullOrEmpty(done.BackupPath) ? null : done.BackupPath, done.ReadbackPath is not null,
-					done.NormalizedFields.Select(field => field.CatalogName).Distinct().ToArray(), done.HardwareOperations);
+				if (captured is not null)
+					return await StoreBufferAsync(transport, status, file, slot, captured, token);
+				await CheckBufferAsync(transport, status, token);
+				Fm9StoredPresetReplacementReport done = await Replacer(transport, slot, selectsTarget: true).ReplaceAsync(file, null, _settings.BackupFolder, ReportPath(slot), token);
+				return Result(slot, file, done, done.HardwareOperations);
 			}, cancellationToken);
 		}
+
+		// Stores the edit buffer itself. Nothing here may discard it: selecting a preset reloads it from flash (2026-10-23, a
+		// store refused over the scene showing had first selected 505 and then restored its stored copy, losing the edits), so
+		// the store refuses rather than select one, and any failure once the import has begun puts the captured buffer back.
+		// What is stored, and verified, is the buffer captured at the start of the call.
+		private async Task<Fm9StoreResult> StoreBufferAsync(IFractalMidiTransport transport, Fm9Status status, string file, int slot,
+			Fm9PresetDump captured, CancellationToken token)
+		{
+			if (status.Preset != slot)
+				throw new InvalidOperationException(
+					$"Preset {status.Preset} is showing, not {slot}. The edit buffer is stored only into the preset showing, because selecting " +
+					"another preset discards it. Nothing was changed.");
+			if (!SameBody((await Reader(transport).ReadAsync(EditBuffer, token)).Dump, captured))
+				throw new InvalidOperationException(BufferChanged);
+			// The verified store runs in Scene 1, and an imported buffer plays the scene its body word 0 names, so the stored
+			// copy is the capture naming Scene 1; the scene word is not part of the sound. Scene 1 is selected live (edits kept)
+			// for the store, and the scene showing comes back afterwards.
+			int showing = status.Scene;
+			bool moved = showing != Fm9StoredPresetReplacer.RequiredSceneNumber;
+			string stored = file;
+			byte[] body = Fm9PresetBodyDecoder.Decode(captured).Bytes.ToArray();
+			if (BitConverter.ToUInt16(body, 0) != Fm9StoredPresetReplacer.RequiredSceneNumber - 1)
+			{
+				BitConverter.TryWriteBytes(body.AsSpan(0, 2), (ushort)(Fm9StoredPresetReplacer.RequiredSceneNumber - 1));
+				stored = Path.Combine(StateFolder, "store-edit-buffer.syx");
+				Fm9Files.WriteAtomically(stored, Fm9PresetBodyEncoder.Reencode(captured, body).ToArray());
+			}
+			bool importing = false;
+			try
+			{
+				if (moved)
+				{
+					await transport.SendAsync(FractalSysExCodec.CreateSceneSelection(Fm9StoredPresetReplacer.RequiredSceneNumber), token);
+					await Wait(TimeSpan.FromMilliseconds(500), token);
+					if (!SameBody((await Reader(transport).ReadAsync(EditBuffer, token)).Dump, captured))
+						throw new InvalidOperationException(BufferChanged);
+				}
+				importing = true;
+				Fm9StoredPresetReplacementReport done = await Replacer(transport, slot, selectsTarget: false)
+					.ReplaceAsync(stored, null, _settings.BackupFolder, ReportPath(slot), token);
+				return Result(slot, file, done, moved
+					? [$"Selected Scene {Fm9StoredPresetReplacer.RequiredSceneNumber} for the verified store; Scene {showing} is selected again afterwards.", .. done.HardwareOperations]
+					: done.HardwareOperations);
+			}
+			catch (Exception failure) when (importing)
+			{
+				// The replacer's own recovery leaves the slot's stored copy in the buffer; the user's edits go back in.
+				try
+				{
+					if (!SameBody((await Reader(transport).ReadAsync(EditBuffer, CancellationToken.None)).Dump, captured))
+					{
+						await new Fm9EditBufferRestoreSender(transport, Wait).RestoreAcknowledgedAsync(captured.ForEditBufferImport(), CancellationToken.None);
+						if (!SameBody((await Reader(transport).ReadAsync(EditBuffer, CancellationToken.None)).Dump, captured))
+							throw new InvalidDataException("the FM9 did not take it back");
+					}
+				}
+				catch (Exception restore)
+				{
+					throw new InvalidOperationException(
+						$"{failure.Message} The edit buffer could not be put back ({restore.Message}); the edits are saved in {file}: load it with audition.", failure);
+				}
+				throw new InvalidOperationException($"{failure.Message} The edit buffer still holds the edits.", failure);
+			}
+			finally
+			{
+				// Best effort: a failure here must not hide why the store failed.
+				if (moved)
+					try
+					{
+						await transport.SendAsync(FractalSysExCodec.CreateSceneSelection(showing), CancellationToken.None);
+						await Wait(TimeSpan.FromMilliseconds(500), CancellationToken.None);
+					}
+					catch (Exception) when (!token.IsCancellationRequested) { }
+			}
+		}
+
+		private const string BufferChanged = "The FM9's edit buffer changed since it was read; nothing was stored. Read it again and store.";
+
+		private Fm9StoredPresetReplacer Replacer(IFractalMidiTransport transport, int slot, bool selectsTarget)
+		{
+			Directory.CreateDirectory(_settings.BackupFolder);
+			return new(transport, slot, _settings.Midi.Channel)
+			{
+				Wait = Wait,
+				KeepEvidence = _settings.Safeguards.BackupBeforeStore,
+				VerifyStoredReadback = _settings.Safeguards.VerifyAfterStore,
+				SelectsTarget = selectsTarget
+			};
+		}
+
+		private string ReportPath(int slot) => Path.Combine(_settings.BackupFolder, $"fm9-preset-{slot}-store-{Stamp()}.json");
+
+		private static Fm9StoreResult Result(int slot, string file, Fm9StoredPresetReplacementReport done, IReadOnlyList<string> operations) =>
+			new(slot, Fm9PresetDump.Parse(File.ReadAllBytes(file)).PresetName, done.OriginalPresetName,
+				string.IsNullOrEmpty(done.BackupPath) ? null : done.BackupPath, done.ReadbackPath is not null,
+				done.NormalizedFields.Select(field => field.CatalogName).Distinct().ToArray(), operations);
 
 		private static async Task<Fm9Status> StatusAsync(IFractalMidiTransport transport, CancellationToken token)
 		{
@@ -250,13 +338,11 @@ namespace Fractal.Fm9
 
 		// With the safeguard on, a load goes ahead only when the edit buffer holds nothing unsaved: it matches what these
 		// tools last loaded, or the stored copy of the preset showing.
-		private async Task CheckBufferAsync(IFractalMidiTransport transport, Fm9Status status, CancellationToken token, Fm9PresetDump? captured = null)
+		private async Task CheckBufferAsync(IFractalMidiTransport transport, Fm9Status status, CancellationToken token)
 		{
 			if (!_settings.Safeguards.RefuseLoadIfBufferChanged) return;
 			Fm9StoredPresetReader reader = Reader(transport);
 			Fm9PresetDump buffer = (await reader.ReadAsync(EditBuffer, token)).Dump;
-			// Storing the edit buffer itself: its edits are what is being kept, provided nothing changed since it was read.
-			if (captured is not null && SameBody(buffer, captured)) return;
 			if (File.Exists(LastLoadPath) && SameBody(buffer, Fm9PresetDump.Parse(File.ReadAllBytes(LastLoadPath)))) return;
 			try
 			{

@@ -144,6 +144,8 @@ namespace Fractal.Fm9.Tests
 			if (function == 0x79)
 			{
 				EditBuffer = OnImport(Fm9PresetDump.Parse(_import.SelectMany(bytes => bytes).ToArray()));
+				// As on the FM9, an imported preset plays the scene its body word 0 names.
+				Scene = BitConverter.ToUInt16(Fm9PresetBodyDecoder.Decode(EditBuffer).Bytes.Span[..2]) + 1;
 				Imports++;
 			}
 			return [Frame(0x64, [function, 0])];

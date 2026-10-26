@@ -127,7 +127,8 @@ namespace Fractal.Application
 			};
 		}
 
-		public static ToneDesignProposal Repair(ToneDesignProposal proposal, List<string> adjustments)
+		public static ToneDesignProposal Repair(ToneDesignProposal proposal, List<string> adjustments,
+			ToneDesignInstrument instrument = ToneDesignInstrument.Guitar)
 		{
 			ArgumentNullException.ThrowIfNull(proposal);
 			ArgumentNullException.ThrowIfNull(adjustments);
@@ -148,19 +149,23 @@ namespace Fractal.Application
 			// below 100 bleeds clean signal past the pedal. Keep a lower mix only when the block says it is a blend.
 			foreach (string channel in FindBlock(repaired, "Drive")?.GetAuthoredChannels() ?? [])
 			{
-				if (GetValue(repaired, "Drive", channel, "Mix") < 100 && !DescribesParallelBlend(repaired))
+				if (GetValue(repaired, "Drive", channel, "Mix") < 100 && !DescribesParallelBlend(repaired, instrument))
 					repaired = Set(repaired, "Drive", channel, "Mix", 100, adjustments);
 			}
 
 			return repaired;
 		}
 
-		private static bool DescribesParallelBlend(ToneDesignProposal proposal)
+		// Bass players blend a drive with the clean bass to keep the low end, and say so in more ways than "blend".
+		private static readonly string[] BlendWords = ["parallel", "blend"];
+		private static readonly string[] BassBlendWords = [.. BlendWords, "dry", "clean low", "clean bass", "low end", "wet/dry", "mix in", "mixed with"];
+
+		private static bool DescribesParallelBlend(ToneDesignProposal proposal, ToneDesignInstrument instrument)
 		{
 			ToneDesignBlockProposal? drive = FindBlock(proposal, "Drive");
 			string text = $"{drive?.Rationale} {drive?.ModelSelection?.Adaptation}";
-			return text.Contains("parallel", StringComparison.OrdinalIgnoreCase) ||
-				text.Contains("blend", StringComparison.OrdinalIgnoreCase);
+			return (instrument == ToneDesignInstrument.Bass ? BassBlendWords : BlendWords)
+				.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
 		}
 
 		private static ToneDesignProposal Set(

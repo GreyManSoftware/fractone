@@ -43,6 +43,40 @@ namespace Fractal.Fm9.Tests
 			Assert.Equal(before.Scenes.Take(7).Select(scene => scene.Blocks), after.Scenes.Take(7).Select(scene => scene.Blocks), new SequenceComparer());
 		}
 
+		// Every Parametric EQ channel is played: scene 1 alone plays A, scene 2 B, scene 3 C, scenes 4-8 D. The default falls
+		// back to the new scene's own channel only when no other scene plays it; a named channel is always used.
+		[DictionaryTheory]
+		[InlineData(1, null, "A")]
+		[InlineData(2, null, "B")]
+		[InlineData(4, null, null)]
+		[InlineData(4, "C", "C")]
+		public void WithEveryEqChannelPlayedTheFitGoesIntoTheScenesOwnChannelOnlyWhenNoOtherScenePlaysIt(int scene, string? named, string? expected)
+		{
+			string input = Fixtures.Path("fm9-uploaded-usb-input.syx");
+			string[] channels = ["A", "B", "C", "D", "D", "D", "D", "D"];
+			for (int index = 0; index < channels.Length; index++)
+			{
+				string next = _folder.File($"composed {index}.syx");
+				Fm9Presets.ComposeScene(input, next, index + 1, null, null, new Dictionary<string, string> { ["Parametric EQ 1"] = channels[index] }, null);
+				input = next;
+			}
+			float[] noise = Noise(48_000 * 2, seed: 7);
+			string wet = Wave("wet.wav", noise), target = Wave("target.wav", LowPass(noise, 0.15f));
+			Fm9ToneMatchRequest request = new(input, _folder.File("matched.syx"), scene, wet, target) { NewScene = scene, EqChannel = named };
+
+			if (expected is null)
+			{
+				InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => Fm9ToneMatch.MatchScene(request));
+				Assert.Contains("also plays in scenes 5, 6, 7, 8", refused.Message);
+				return;
+			}
+			Fm9ToneMatchResult result = Fm9ToneMatch.MatchScene(request);
+
+			Fm9PresetSummary after = Fm9Presets.Describe(result.Edit!.Output);
+			Assert.Equal(expected, after.Scenes[scene - 1].Blocks.Single(block => block.Block == "Parametric EQ 1").Channel);
+			Assert.Contains($"Parametric EQ 1 {expected}:", result.Edit.Changes[0]);
+		}
+
 		private string Wave(string name, float[] samples)
 		{
 			string path = _folder.File(name);

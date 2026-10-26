@@ -7,7 +7,7 @@ namespace Fractal.Fm9.Tests
 	// cache) and are skipped, saying why, elsewhere.
 	public sealed class DictionaryFactAttribute : FactAttribute
 	{
-		private static readonly Lazy<bool> Available = new(() =>
+		internal static readonly Lazy<bool> Available = new(() =>
 		{
 			try
 			{
@@ -23,6 +23,15 @@ namespace Fractal.Fm9.Tests
 		public DictionaryFactAttribute()
 		{
 			if (!Available.Value)
+				Skip = "Needs FM9-Edit's parameter dictionary: open FM9-Edit once with the FM9 connected, or set FRACTONE_EDIT_DEFINITIONS.";
+		}
+	}
+
+	public sealed class DictionaryTheoryAttribute : TheoryAttribute
+	{
+		public DictionaryTheoryAttribute()
+		{
+			if (!DictionaryFactAttribute.Available.Value)
 				Skip = "Needs FM9-Edit's parameter dictionary: open FM9-Edit once with the FM9 connected, or set FRACTONE_EDIT_DEFINITIONS.";
 		}
 	}

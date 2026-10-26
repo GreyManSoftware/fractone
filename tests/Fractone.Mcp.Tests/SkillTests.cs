@@ -17,7 +17,7 @@ namespace Fractone.Mcp.Tests
 			Assert.Equal(Names, Skill.All.Select(skill => skill.Name));
 			Assert.All(Skill.All, skill =>
 			{
-				Assert.False(string.IsNullOrWhiteSpace(skill.Description));
+				Assert.InRange(skill.Description.Trim().Length, 1, 200);
 				Assert.StartsWith("---", skill.Text, StringComparison.Ordinal);
 				Assert.Contains($"name: {skill.Name}", skill.Text, StringComparison.Ordinal);
 				Assert.Equal(File.ReadAllText(Path.Combine(PluginSkills, skill.Name, "SKILL.md")), skill.Text);

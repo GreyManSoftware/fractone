@@ -20,9 +20,9 @@ namespace Fractal.Fm9.Tests
 			Roster(bank, type, dynaCab) && (dynaCab is not null || (bank == 3 && Math.Abs(type - 38) <= 1));
 
 		private static IReadOnlyList<Fm9CabCandidate> Rank(IReadOnlyList<double> need, int count = 10, string? nameFilter = null,
-			Fm9CabSource include = Fm9CabSource.Factory) =>
+			Fm9CabSource include = Fm9CabSource.Factory, Fm9CabEqFit eq = Fm9CabEqFit.Gentle) =>
 			Fm9CabRanker.Rank(need, count, nameFilter, Fm9CabRanker.DefaultMaximumEqDecibels, include,
-				include == Fm9CabSource.Both ? MixedRoster : Roster);
+				include == Fm9CabSource.Both ? MixedRoster : Roster, eq);
 
 		private static Fm9CabPick Pick(IReadOnlyList<double> need, bool allowDynaCab) =>
 			Fm9CabRanker.Pick(need, allowDynaCab, Fm9CabRanker.DefaultMaximumEqDecibels, MixedRoster);
@@ -48,6 +48,38 @@ namespace Fractal.Fm9.Tests
 			Assert.True(best.GapDecibels < 0.3, $"gap {best.GapDecibels}");
 			Assert.True(best.GapWithoutEqDecibels > best.GapDecibels);
 			Assert.All(best.Eq, band => Assert.InRange(Math.Abs(band.GainDecibels), 0, Fm9CabRanker.DefaultMaximumEqDecibels));
+		}
+
+		[Fact]
+		public void TheChosenCabsEqIsFittedFullyWhileTheRankingKeepsTheGentleGap()
+		{
+			// Ride, 2026-10-23: on the chosen 1960B T75 the gentle fit hit its caps, and the player preferred a full refit
+			// (+8.2 dB low shelf, -6.5 dB at 709 Hz, +10.1 dB near 5.3 kHz). The stem here asks for moves like those.
+			ParametricEqBand[] moves =
+			[
+				new(ParametricEqShape.LowShelf, 142, 0.7, 8), new(ParametricEqShape.Peaking, 709, 1.5, -6),
+				new(ParametricEqShape.Peaking, 5300, 2, 9)
+			];
+			double[] eq = ParametricEqResponse.Decibels(moves, Fm9CabRanker.Frequencies, 48_000);
+			double[] need = Fm9CabRanker.Curve(3, 38).Select((value, index) => value + eq[index]).ToArray();
+
+			IReadOnlyList<Fm9CabCandidate> gentle = Rank(need, count: 2);
+			IReadOnlyList<Fm9CabCandidate> full = Rank(need, count: 2, eq: Fm9CabEqFit.Full);
+
+			Assert.Equal(gentle.Select(candidate => (candidate.Bank, candidate.Type, candidate.GapDecibels)),
+				full.Select(candidate => (candidate.Bank, candidate.Type, candidate.GapDecibels)));
+			Assert.All(gentle, candidate => Assert.Null(candidate.FullEqGapDecibels));
+			Fm9CabCandidate best = full[0];
+			Assert.Equal((3, 38), (best.Bank, best.Type));
+			Assert.True(best.FullEqGapDecibels < best.GapDecibels / 2, $"full {best.FullEqGapDecibels}, gentle {best.GapDecibels}");
+			Assert.Contains(best.Eq, band => Math.Abs(band.GainDecibels) > Fm9CabRanker.DefaultMaximumEqDecibels);
+			Assert.All(best.Eq.Zip(Fm9ParametricEq.Limits), pair =>
+			{
+				Assert.InRange(pair.First.FrequencyHz, pair.Second.MinimumHz, pair.Second.MaximumHz);
+				Assert.InRange(pair.First.Q, pair.Second.MinimumQ, pair.Second.MaximumQ);
+				Assert.InRange(pair.First.GainDecibels, -Fm9ParametricEq.MaximumFitGainDecibels,
+					Math.Min(Fm9ParametricEq.MaximumFitGainDecibels, pair.Second.MaximumBoostDecibels));
+			});
 		}
 
 		[Fact]

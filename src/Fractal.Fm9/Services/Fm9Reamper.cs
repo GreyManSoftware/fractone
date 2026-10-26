@@ -24,6 +24,9 @@ namespace Fractal.Fm9
 		// An isolated stem of the target, to compare each take with and, with Match, to fit an EQ per scene.
 		public string? Stem { get; init; }
 		public bool Match { get; init; }
+		// With Match: the Parametric EQ 1 channel to fit into (one scene only, or each fit would overwrite the last). Default
+		// a channel no scene plays, else the scene's own channel when no other scene plays it.
+		public string? EqChannel { get; init; }
 		// Level before the takes, from short probes of the DI's loudest few seconds: scenes balanced by loudness
 		// (LevelTarget, default "match" the first scene) and the loudest peaking at PeakTarget (default about a quarter into
 		// the meters' red), probing again until within 0.3 dB. The master moves only when all eight scenes are levelled;
@@ -35,6 +38,12 @@ namespace Fractal.Fm9
 		public IReadOnlyDictionary<int, double>? LevelOffsets { get; init; }
 		public bool LevelOnly { get; init; }
 		public double ProbeSeconds { get; init; } = 4;
+		// Before levelling and the takes, fit each scene's Amp Input Trim and Input EQ (one high shelf) from short re-amp
+		// probes against the stem (docs/fractone-input-eq-matching.md). Null: on when matching with a stem.
+		public bool? InputEq { get; init; }
+		public int InputEqProbes { get; init; } = 8;
+		public double InputEqShelfHz { get; init; } = Fm9AmpInput.DefaultShelfHz;
+		internal bool FitsInput => InputEq == true;
 	}
 
 	// One probe of one scene: what it measured, and the trim and master it played with.
@@ -45,7 +54,8 @@ namespace Fractal.Fm9
 
 	// SampleRate is the FM9's: the takes are recorded at the rate its USB audio runs at, the DI resampled to it if need be.
 	public sealed record Fm9ReampResult(string Folder, int SampleRate, double TrimmedSeconds, IReadOnlyList<Fm9ReampTake> Takes,
-		Fm9PresetLevelPlan? Levelling, IReadOnlyList<Fm9LevelProbe>? Probes, Fm9EditResult? Matched, IReadOnlyList<string> Notes);
+		Fm9PresetLevelPlan? Levelling, IReadOnlyList<Fm9LevelProbe>? Probes, Fm9EditResult? Matched, IReadOnlyList<string> Notes,
+		IReadOnlyList<Fm9InputEqResult>? InputEq = null);
 
 	// Re-amping through the FM9: for each scene, select it over MIDI, then play the DI into the preset's USB input and record
 	// Output 1 in one ASIO stream, so play and record share one clock and the take lines up with the DI sample for sample.
@@ -102,6 +112,14 @@ namespace Fractal.Fm9
 			Fm9ReadResult before = await _device.ReadEditBufferAsync(Path.Combine(folder, "preset before re-amp.syx"), cancellationToken);
 			int showing = (await _live.GetAsync(new("Output", 1), null, ["Level"], cancellationToken)).Scene;
 			string matchBase = before.Path;
+			IReadOnlyList<Fm9InputEqResult>? inputEq = null;
+			if (options.FitsInput)
+			{
+				if (stem is null) throw new ArgumentException("Fitting the Amp's input needs a stem to match against.");
+				inputEq = await FitInputAsync(dry, source.SampleRate, scenes, before.Path, stem, options, notes, cancellationToken);
+				if (inputEq.Any(result => result.Applied))
+					matchBase = (await _device.ReadEditBufferAsync(Path.Combine(folder, "preset input fitted.syx"), cancellationToken)).Path;
+			}
 			Fm9PresetLevelPlan? levelling = null;
 			List<Fm9LevelProbe>? probes = null;
 			if (options.Level)
@@ -112,7 +130,7 @@ namespace Fractal.Fm9
 				if (options.LevelOnly)
 				{
 					await _live.SelectSceneAsync(showing, cancellationToken);
-					return new(Path.GetFullPath(folder), source.SampleRate, start / (double)source.SampleRate, [], levelling, probes, null, notes);
+					return new(Path.GetFullPath(folder), source.SampleRate, start / (double)source.SampleRate, [], levelling, probes, null, notes, inputEq);
 				}
 			}
 			Log?.Invoke($"Recording the full take{(scenes.Count == 1 ? "" : "s")}.");
@@ -122,12 +140,15 @@ namespace Fractal.Fm9
 			if (options.Match)
 			{
 				if (options.Stem is null) throw new ArgumentException("Matching needs a stem to match against.");
+				if (options.EqChannel is not null && takes.Count(take => take.Measurement is not null) > 1)
+					throw new ArgumentException("An EQ channel can hold one scene's fit: name it when matching one scene.");
 				string current = matchBase;
 				foreach (Fm9ReampTake take in takes.Where(take => take.Measurement is not null))
 				{
 					string output = Path.Combine(folder, $"matched after scene {take.Scene}.syx");
 					Fm9ToneMatchResult result = Fm9ToneMatch.MatchScene(new(current, output, take.Scene, take.File, options.Stem)
 					{
+						EqChannel = options.EqChannel,
 						NewScene = take.Scene,
 						NewSceneName = Fm9Presets.Load(current).GetSceneName(take.Scene) is { Length: > 0 } name ? name : $"Scene {take.Scene}",
 						Preview = Path.Combine(folder, $"scene {take.Scene} matched preview.wav")
@@ -149,7 +170,7 @@ namespace Fractal.Fm9
 				}
 			}
 			await _live.SelectSceneAsync(showing, cancellationToken);
-			return new(Path.GetFullPath(folder), rate, start / (double)source.SampleRate, takes, levelling, probes, matched, notes);
+			return new(Path.GetFullPath(folder), rate, start / (double)source.SampleRate, takes, levelling, probes, matched, notes, inputEq);
 		}
 
 		// Levels from short probes of the DI's loudest seconds, a few rounds at most: probe every scene, plan, apply, probe
@@ -201,6 +222,106 @@ namespace Fractal.Fm9
 				if (round == 5) notes.Add("Levelling stopped after five probes per scene without settling within 0.3 dB.");
 			}
 			return (plan!, probes);
+		}
+
+		// Fits the Input Trim and Input EQ of the Amp each scene plays, live, from short probes against the stem. Only an Amp
+		// channel that no scene outside the list plays is touched, once; the buffer is kept as a snapshot first.
+		private async Task<IReadOnlyList<Fm9InputEqResult>> FitInputAsync(float[][] dry, int rate, IReadOnlyList<int> scenes, string presetPath,
+			MultichannelAudioBuffer stem, Fm9ReampOptions options, List<string> notes, CancellationToken cancellationToken)
+		{
+			Fm9PresetSummary summary = Fm9Presets.Describe(presetPath);
+			float[][] probe = LoudestWindow(dry, rate, options.ProbeSeconds);
+			Fm9ReampOptions probing = options with { TailSeconds = 0.3 };
+			Fm9InputDriveFeatures target = Fm9InputDrive.Measure(stem);
+			string typeName = Fm9AmpInput.Name(Fm9AmpInput.TypeId), frequencyName = Fm9AmpInput.Name(Fm9AmpInput.FrequencyId),
+				qName = Fm9AmpInput.Name(Fm9AmpInput.QId), gainName = Fm9AmpInput.Name(Fm9AmpInput.GainId);
+			string[] wanted = [Fm9AmpInput.Trim, typeName, frequencyName, qName, gainName];
+			List<Fm9InputEqResult> results = [];
+			HashSet<(string, string)> fitted = [];
+			bool kept = false;
+			foreach (int scene in scenes)
+			{
+				Fm9SceneBlock? amp = summary.Scenes.FirstOrDefault(candidate => candidate.Number == scene)?.Blocks
+					.FirstOrDefault(block => block.Block.StartsWith("Amp ", StringComparison.Ordinal) && !block.Bypassed);
+				if (amp is null)
+				{
+					notes.Add($"Scene {scene} plays no Amp, so its input was not fitted.");
+					continue;
+				}
+				if (!fitted.Add((amp.Block, amp.Channel))) continue;
+				int[] players = [.. summary.Scenes.Where(candidate => candidate.Blocks.Any(block => block.Block == amp.Block && block.Channel == amp.Channel))
+					.Select(candidate => candidate.Number)];
+				int[] others = [.. players.Except(scenes)];
+				if (others.Length > 0)
+				{
+					notes.Add($"Scene {scene}'s input was not fitted: {amp.Block} channel {amp.Channel} also plays in scene{(others.Length == 1 ? "" : "s")} {string.Join(", ", others)}. Copy it to a channel only this scene plays (copy_channel, compose_scene), or re-amp every scene that plays it.");
+					continue;
+				}
+				if (!kept)
+				{
+					try
+					{
+						Fm9LiveSnapshot snapshot = await _live.SnapshotAsync($"before input eq {DateTime.Now:yyyyMMdd-HHmmss}", cancellationToken);
+						notes.Add($"The buffer before the input fit is kept as snapshot '{snapshot.Name}' (restore_snapshot takes it back).");
+					}
+					catch (InvalidOperationException) { }
+					kept = true;
+				}
+				Fm9BlockRef block = Fm9BlockRef.Parse(amp.Block);
+				await _live.SelectSceneAsync(scene, cancellationToken);
+				await Wait(TimeSpan.FromSeconds(options.SettleSeconds), cancellationToken);
+				IReadOnlyDictionary<string, string> start = (await _live.GetAsync(block, amp.Channel, wanted, cancellationToken)).Settings;
+				double startTrim = Fm9AmpInput.Number(start, Fm9AmpInput.Trim), startGain = Fm9AmpInput.Number(start, gainName);
+				bool shelf = start[typeName] == Fm9AmpInput.HighShelf;
+				bool fitShelf = shelf || Math.Abs(startGain) < 0.05;
+				string frequency = shelf ? start[frequencyName] : Fm9AmpInput.Text(Math.Clamp(options.InputEqShelfHz, 100, 10_000));
+				List<string> sceneNotes = [];
+				if (!fitShelf) sceneNotes.Add($"The Input EQ ({Fm9AmpInput.Describe(start)}) is not a high shelf, so it was kept and only the Input Trim fitted.");
+
+				Dictionary<string, string> Settings(double trimDecibels, double shelfDecibels)
+				{
+					Dictionary<string, string> settings = new()
+					{
+						[Fm9AmpInput.Trim] = Fm9AmpInput.Text(Math.Clamp(startTrim * Math.Pow(10, trimDecibels / 20), 0.1, 10))
+					};
+					if (fitShelf)
+					{
+						settings[typeName] = Fm9AmpInput.HighShelf;
+						settings[frequencyName] = frequency;
+						settings[qName] = Fm9AmpInput.Text(Fm9AmpInput.ShelfQ);
+						settings[gainName] = Fm9AmpInput.Text(shelfDecibels);
+					}
+					return settings;
+				}
+
+				(double trim, double gain, IReadOnlyList<Fm9InputEqProbe> tried, bool improved) = await Fm9InputEqSearch.RunAsync(
+					shelf ? startGain : 0, fitShelf, Math.Max(1, options.InputEqProbes), async (trimDecibels, shelfDecibels, token) =>
+					{
+						await _live.SetAsync(block, Settings(trimDecibels, shelfDecibels), amp.Channel, token);
+						await Wait(TimeSpan.FromSeconds(options.SettleSeconds), token);
+						MultichannelAudioBuffer take = await _stream(probe, rate, probing, token);
+						Fm9InputDriveFeatures features;
+						try { features = Fm9InputDrive.Measure(take); }
+						catch (InvalidOperationException)
+						{
+							throw new InvalidOperationException($"Scene {scene} is silent: check that Input 4 is cabled into its signal path and the Output is not muted.");
+						}
+						double cost = Fm9InputDrive.Cost(features, target);
+						Log?.Invoke(string.Create(CultureInfo.InvariantCulture,
+							$"Input probe, scene {scene}: trim {trimDecibels:+0.0;-0.0} dB, shelf {shelfDecibels:+0.0;-0.0} dB: crest {features.CrestDecibels:0.00} dB (target {target.CrestDecibels:0.00}), tilt {features.TiltDecibelsPerOctave:0.00} dB/oct (target {target.TiltDecibelsPerOctave:0.00}), cost {cost:0.00}."));
+						return (cost, features);
+					}, cancellationToken);
+
+				// The search leaves its last probe playing: set the result, or put the start back exactly.
+				await _live.SetAsync(block, improved ? Settings(trim, gain) : start.ToDictionary(), amp.Channel, cancellationToken);
+				IReadOnlyDictionary<string, string> after = (await _live.GetAsync(block, amp.Channel, wanted, cancellationToken)).Settings;
+				sceneNotes.Add(improved
+					? "Applied live: levelling, the takes and the match play it; store_edit_buffer keeps it."
+					: "No probe beat the starting input by enough, so the start was put back.");
+				results.Add(new(scene, amp.Block, amp.Channel, improved, startTrim, Fm9AmpInput.Number(after, Fm9AmpInput.Trim),
+					Fm9AmpInput.Describe(start), Fm9AmpInput.Describe(after), target, tried, sceneNotes));
+			}
+			return results;
 		}
 
 		// The probe: the stretch of the DI around its highest peak, which sets where the levelled take peaks. (The loudest

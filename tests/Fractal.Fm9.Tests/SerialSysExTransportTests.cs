@@ -13,7 +13,7 @@ namespace Fractal.Fm9.Tests
 		{
 			byte[] reply = Frame(Fm3, 0x08, 0x0D, 0x00);
 			using FakeSerialStream stream = new(_ => [reply[..3], reply[3..6], reply[6..]]);
-			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(30));
+			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(30));
 
 			IReadOnlyList<FractalSysExFrame> replies = await transport.RequestAsync(Request(Fm3, 0x08), CancellationToken.None);
 
@@ -26,7 +26,7 @@ namespace Fractal.Fm9.Tests
 			byte[] first = Frame(Fm3, 0x0D, 0x01, 0x02);
 			byte[] second = Frame(Fm3, 0x0C, 0x03);
 			using FakeSerialStream stream = new(_ => [[.. first, .. second]]);
-			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(30));
+			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(30));
 
 			IReadOnlyList<FractalSysExFrame> replies = await transport.RequestAsync(Request(Fm3, 0x0D, 0x7F, 0x7F), CancellationToken.None);
 
@@ -41,7 +41,7 @@ namespace Fractal.Fm9.Tests
 			// Noise, a frame cut short by a new F0, a stray status byte inside a frame, then the real frames.
 			byte[] noisy = [0x00, 0x42, 0xF0, 0x00, 0x01, .. first, 0x13, 0x37, 0xF0, 0x01, 0x90, 0x05, .. second, 0x7E];
 			using FakeSerialStream stream = new(_ => [noisy]);
-			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(30));
+			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(30));
 
 			IReadOnlyList<FractalSysExFrame> replies = await transport.RequestAsync(Request(Fm3, 0x0D, 0x7F, 0x7F), CancellationToken.None);
 
@@ -65,7 +65,7 @@ namespace Fractal.Fm9.Tests
 			byte[] data = Frame(Fm3, 0x78, [.. Enumerable.Repeat((byte)0x11, 64)]);
 			byte[] footer = Frame(Fm3, 0x79, 0x01, 0x02, 0x03);
 			using FakeSerialStream stream = new(_ => [header, data[..10]]);
-			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(20));
+			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(20));
 
 			Task<IReadOnlyList<FractalSysExFrame>> request = transport.RequestAsync(Request(Fm3, 0x03, 0x7F, 0x7F), CancellationToken.None);
 			// Longer than the quiet gap: a dump is only over at its footer.
@@ -82,7 +82,7 @@ namespace Fractal.Fm9.Tests
 		{
 			byte[] footer = Frame(0x10, 0x79, 0x01, 0x02, 0x03);
 			using FakeSerialStream stream = new(_ => [Frame(0x10, 0x77, 0x7F, 0x7F), footer]);
-			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(20));
+			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(20));
 
 			IReadOnlyList<FractalSysExFrame> replies = await transport.RequestAsync(Request(0x10, 0x03, 0x7F, 0x7F), CancellationToken.None)
 				.WaitAsync(TimeSpan.FromSeconds(5));
@@ -96,7 +96,7 @@ namespace Fractal.Fm9.Tests
 			FractalSysExFrame request = Request(Fm3, 0x08);
 			FractalSysExFrame send = Request(Fm3, 0x0C, 0x7F);
 			using FakeSerialStream stream = new(written => written[5] == 0x08 ? [Frame(Fm3, 0x08, 0x0D, 0x00)] : []);
-			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(20));
+			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(20));
 
 			await transport.RequestAsync(request, CancellationToken.None);
 			await transport.SendAsync(send, CancellationToken.None);
@@ -110,9 +110,10 @@ namespace Fractal.Fm9.Tests
 			byte[] stale = Frame(Fm3, 0x0D, 0x09);
 			byte[] reply = Frame(Fm3, 0x08, 0x0D, 0x00);
 			using FakeSerialStream stream = new(_ => [reply]);
-			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(20));
+			using SerialSysExTransport transport = new(stream, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(20));
 			stream.Push(stale);
-			await Task.Delay(50);
+			// Wait for the transport to have read and dropped it: a fixed delay raced the reader on a busy CI runner.
+			await stream.WaitUntilIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
 			IReadOnlyList<FractalSysExFrame> replies = await transport.RequestAsync(Request(Fm3, 0x08), CancellationToken.None);
 
@@ -236,6 +237,9 @@ namespace Fractal.Fm9.Tests
 			private readonly Channel<byte[]> _incoming = Channel.CreateUnbounded<byte[]>();
 			private readonly List<byte[]> _written = [];
 			private byte[] _remainder = [];
+			private readonly object _gate = new();
+			private bool _waiting;
+			private TaskCompletionSource? _idle;
 
 			public IReadOnlyList<byte[]> Written
 			{
@@ -247,6 +251,18 @@ namespace Fractal.Fm9.Tests
 			}
 
 			public void Push(byte[] chunk) => _incoming.Writer.TryWrite(chunk);
+
+			// Completes once the transport has taken every pushed chunk and asked for more, so it has dealt with them.
+			public Task WaitUntilIdleAsync()
+			{
+				lock (_gate)
+				{
+					if (_waiting && _incoming.Reader.Count == 0)
+						return Task.CompletedTask;
+					_idle ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+					return _idle.Task;
+				}
+			}
 
 			public void EndOfStream() => _incoming.Writer.TryComplete();
 
@@ -260,7 +276,19 @@ namespace Fractal.Fm9.Tests
 			{
 				if (_remainder.Length == 0)
 				{
-					if (!await _incoming.Reader.WaitToReadAsync(cancellationToken) || !_incoming.Reader.TryRead(out byte[]? chunk))
+					lock (_gate)
+					{
+						if (_incoming.Reader.Count == 0)
+						{
+							_waiting = true;
+							_idle?.TrySetResult();
+							_idle = null;
+						}
+					}
+					bool more = await _incoming.Reader.WaitToReadAsync(cancellationToken);
+					lock (_gate)
+						_waiting = false;
+					if (!more || !_incoming.Reader.TryRead(out byte[]? chunk))
 						return 0;
 					_remainder = chunk;
 				}

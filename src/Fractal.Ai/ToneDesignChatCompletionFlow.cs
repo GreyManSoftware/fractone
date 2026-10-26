@@ -45,7 +45,7 @@ namespace Fractal.Ai
 					[
 						new("system", ToneDesignSafetyPrompt.System + Environment.NewLine + ToneDesignModelGrounding.CreatePrompt() +
 							Environment.NewLine + (request.Effects?.DescribeForPrompt() ?? NoEffects) + DeviceSection(device) +
-							DynaCabSection(request, device)),
+							DynaCabSection(request, device) + BassSection(request)),
 						new("user", evidenceContext.Prompt)
 					];
 
@@ -66,7 +66,7 @@ namespace Fractal.Ai
 							if (request.Refinement is ToneDesignRefinementContext refinement)
 								parsed = ToneDesignProposalRefinementPolicy.RestoreProvenance(refinement.OriginalProposal, parsed!);
 							List<string> adjustments = [];
-							parsed = ToneDesignOfflineBuild.Repair(parsed!, request.Effects, evidenceContext.CitationBindings, adjustments);
+							parsed = ToneDesignOfflineBuild.Repair(parsed!, request.Effects, evidenceContext.CitationBindings, adjustments, request.Instrument);
 							parsed = KeepDynaCabAllowed(parsed, request.AllowDynaCab, adjustments);
 							ToneDesignProposalQualityEvaluation evaluation =
 								ToneDesignProposalQualityEvaluator.Evaluate(
@@ -86,12 +86,14 @@ namespace Fractal.Ai
 								// The detailed-settings step sees every Cab setting, Mode included; it must not switch the cab mode.
 								parsed = KeepDynaCabAllowed(parsed, request.AllowDynaCab, adjustments);
 								// Keep within the parser's 16-caution limit so the stored proposal still re-parses.
-								IEnumerable<string> serverCautions = adjustments.Count == 0
+								List<string> serverCautions = adjustments.Count == 0
 									? [ToneDesignModelGrounding.DefaultsCaution]
 									: [ToneDesignModelGrounding.DefaultsCaution, DescribeAdjustments(adjustments)];
+								if (request.Instrument == ToneDesignInstrument.Bass && ToneDesignBassChecks.GuitarGearCaution(parsed!) is { } guitarGear)
+									serverCautions.Add(guitarGear);
 								return new ToneDesignChatResponse(parsed! with
 								{
-									Cautions = parsed!.Cautions.Take(14).Concat(serverCautions)
+									Cautions = parsed!.Cautions.Take(16 - serverCautions.Count).Concat(serverCautions)
 										.Distinct(StringComparer.Ordinal).ToArray()
 								});
 							}
@@ -160,7 +162,8 @@ namespace Fractal.Ai
 			{
 				string reply = await sendAsync(
 					[
-						new("system", ToneDesignDetailedSettings.System),
+						new("system", ToneDesignDetailedSettings.System +
+							(request.Instrument == ToneDesignInstrument.Bass ? Environment.NewLine + ToneDesignDetailedSettings.BassNote : string.Empty)),
 						new("user", ToneDesignDetailedSettings.CreateUserPrompt(evidenceContext.Prompt, proposal, settings))
 					],
 					ToneDesignDetailedSettings.Schema,
@@ -176,7 +179,7 @@ namespace Fractal.Ai
 							ToneDesignProposalQualityEvaluator.ClampToDeviceRanges(
 								ToneDesignDetailedSettings.Apply(proposal, applied, catalog, detailAdjustments), detailAdjustments),
 							detailAdjustments), detailAdjustments),
-						detailAdjustments);
+						detailAdjustments, request.Instrument);
 					return ToneDesignProposalQualityEvaluator.Evaluate(
 						detailed, request.Sections, evidenceContext.CitationBindings, requireGroundedSelections: true,
 						isDeviceSetting: catalog.IsSetting, device: ToneDesignDeviceConstraints.For(request.DeviceProfile?.Id)).RequiresCorrection ? null : (detailed, detailAdjustments);
@@ -285,6 +288,10 @@ namespace Fractal.Ai
 						: channel)).ToArray()
 			};
 		}
+
+		// Only for a bass preset: a guitar preset's system prompt is exactly what it was before bass.
+		private static string BassSection(ToneDesignChatRequest request) =>
+			request.Instrument == ToneDesignInstrument.Bass ? Environment.NewLine + Fm9BassRoster.DescribeForPrompt() : string.Empty;
 
 		// Empty for the FM9, so its system prompt is exactly what it was before other devices.
 		private static string DeviceSection(ToneDesignDeviceConstraints device) =>

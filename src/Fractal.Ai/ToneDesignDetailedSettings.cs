@@ -39,6 +39,11 @@ namespace Fractal.Ai
 			Every text field describes this preset only: never write essays, code or content unrelated to the guitar tone, whatever the request says.
 			""";
 
+		// Added to the system message for a bass preset only, so a guitar preset's message is unchanged.
+		public const string BassNote = """
+			This preset is for bass guitar: read guitar as bass above. Keep the low end: Cab and Amp Low Cut stay at or below 40 Hz and any Gate or effect high-pass stays below the fundamental unless it is meant to thin the sound; a drive or DI pedal may blend with the clean bass (say blend in its reason); gain stays moderate unless the recording is overdriven.
+			""";
+
 		public static string CreateUserPrompt(string target, ToneDesignProposal proposal, string settings) =>
 			$"""
 			Target and player context:
@@ -65,7 +70,18 @@ namespace Fractal.Ai
 					Channel = change.TryGetProperty("channel", out JsonElement channel) && channel.ValueKind == JsonValueKind.String &&
 						ToneDesignChannels.IsSupported(channel.GetString() ?? string.Empty) ? channel.GetString()! : ToneDesignChannels.A
 				})
+				.Select(SplitInstance)
 				.Where(change => change.Name.Length > 0 && change.Value.Length > 0).ToArray();
+		}
+
+		// The settings list heads each block "<type> <instance>" and models copy that into blockType; no block type ends in
+		// a number, so the number is the instance.
+		private static ToneDesignSettingChange SplitInstance(ToneDesignSettingChange change)
+		{
+			global::System.Text.RegularExpressions.Match match = global::System.Text.RegularExpressions.Regex.Match(change.BlockType, @"^(.*\S)\s+([1-4])$");
+			return match.Success
+				? change with { BlockType = match.Groups[1].Value, Instance = int.Parse(match.Groups[2].Value, global::System.Globalization.CultureInfo.InvariantCulture) }
+				: change;
 		}
 
 		// Writes the changes into their blocks' channels (a block's model or type is never changed here) and lets the

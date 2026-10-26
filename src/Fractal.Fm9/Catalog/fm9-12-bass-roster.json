@@ -1,0 +1,69 @@
+{
+  "firmware": "12.00",
+  "note": "Bass-guitar hardware on the FM9 firmware 12: each name exactly as the FM9 lists it, the real gear it models and the public source. Built from the Fractal Audio wiki (2026-10-19) and the FM9 model and cab names already in the public catalogues; nothing here comes from FM9-Edit's dictionary.",
+  "sources": {
+    "amps": "https://wiki.fractalaudio.com/wiki/index.php?title=Amp_models",
+    "drives": "https://wiki.fractalaudio.com/wiki/index.php?title=Drive_block",
+    "cabs": "https://wiki.fractalaudio.com/wiki/index.php?title=Cab_models"
+  },
+  "amps": [
+    { "name": "SV Bass 2", "models": "Ampeg SVT (1970, 6550 power tubes, channel 1, midrange switch in position 3)", "source": "amps", "dynaCab": "8x10 SV BASS" },
+    { "name": "SV Bass 1", "models": "Ampeg SVT (the earlier SVT model, kept for older presets)", "source": "amps", "dynaCab": "8x10 SV BASS" },
+    { "name": "Porta-Bass", "models": "Ampeg Portaflex (B-15 family, 6L6 power tubes)", "source": "amps", "dynaCab": "1x15 PORTABASS" },
+    { "name": "USA Bass 400 1", "models": "MESA/Boogie Bass 400 (Bass Shift off; 6550s, 7-band graphic EQ)", "source": "amps", "dynaCab": "1x15 HEART KEY" },
+    { "name": "USA Bass 400 2", "models": "MESA/Boogie Bass 400 (Bass Shift on)", "source": "amps", "dynaCab": "1x15 HEART KEY" },
+    { "name": "Citrus Bass 200", "models": "Orange AD200B bass head (6550s)", "source": "amps", "dynaCab": "1x15 HEART KEY" },
+    { "name": "FAS Bass", "models": "Fractal Audio custom bass amp (6550s)", "source": "amps", "dynaCab": "1x15 PORTABASS" },
+    { "name": "59 Bassguy Normal", "models": "1959 Fender Tweed Bassman 5F6-A, Normal channel (a bass amp that became a guitar classic)", "source": "amps", "dynaCab": "4x10 BASSGUY RI" },
+    { "name": "59 Bassguy Bright", "models": "1959 Fender Tweed Bassman 5F6-A, Bright channel", "source": "amps", "dynaCab": "4x10 BASSGUY RI" },
+    { "name": "59 Bassguy Jumped", "models": "1959 Fender Tweed Bassman 5F6-A, channels jumpered", "source": "amps", "dynaCab": "4x10 BASSGUY RI" },
+    { "name": "59 Bassguy RI Jumped", "models": "Fender '59 Bassman LTD reissue, channels jumpered", "source": "amps", "dynaCab": "4x10 BASSGUY RI" },
+    { "name": "65 Bassguy Bass", "models": "1965 blackface Fender Bassman head AB165, Bass channel", "source": "amps", "dynaCab": "2x12 65 BASSGUY" },
+    { "name": "65 Bassguy Normal", "models": "1965 blackface Fender Bassman head AB165, Normal channel", "source": "amps", "dynaCab": "2x12 65 BASSGUY" }
+  ],
+  "drives": [
+    { "name": "NoAmp Bass DI", "models": "Tech 21 SansAmp Bass Driver DI (with its speaker emulation)", "source": "drives", "use": "amp-in-a-box DI and grit; its own Blend mixes in the clean bass" },
+    { "name": "NoAmp Bass Pre", "models": "Tech 21 SansAmp Bass Driver DI with the speaker emulation bypassed", "source": "drives", "use": "preamp or boost in front of an Amp and Cab" },
+    { "name": "Royal Bass DI", "models": "Noble Bass Preamp DI (more gain than the original; adjustable Low Cut)", "source": "drives", "use": "tube-style bass preamp and DI" },
+    { "name": "Esoteric Bass RCB", "models": "Xotic Bass RC Booster", "source": "drives", "use": "clean boost and EQ for bass" },
+    { "name": "PI Fuzz - Bass", "models": "Electro-Harmonix Deluxe Bass Big Muff Pi", "source": "drives", "use": "bass fuzz; the original keeps the clean lows with a crossover, here use Drive Mix as the blend" },
+    { "name": "Blackglass 7K", "models": "Darkglass Microtubes B7K", "source": "drives", "use": "modern bass distortion, listed under bass guitar on the wiki" },
+    { "name": "Bender Fuzz", "models": "Sola Sound / Vox Tone Bender", "source": "drives", "use": "listed under bass guitar on the wiki" },
+    { "name": "Compulsion Distortion LP", "models": "Fulltone OCD", "source": "drives", "use": "listed under bass guitar on the wiki" },
+    { "name": "Compulsion Distortion HP", "models": "Fulltone OCD", "source": "drives", "use": "listed under bass guitar on the wiki" },
+    { "name": "M-Zone Distortion", "models": "BOSS MT-2 Metal Zone", "source": "drives", "use": "listed under bass guitar on the wiki" },
+    { "name": "PI Fuzz", "models": "Electro-Harmonix Big Muff Pi", "source": "drives", "use": "listed under bass guitar on the wiki" }
+  ],
+  "cabs": [
+    { "name": "4x10 SV Bass 57 B1 ML", "bank": 1, "family": "4x10 SV Bass", "models": "Ampeg SVT 410 bass cab", "source": "cabs" },
+    { "name": "4x10 SV Bass HE 88 A", "bank": 1, "family": "4x10 SV Bass HE", "models": "Ampeg SVT-410HE bass cab (with tweeter)", "source": "cabs" },
+    { "name": "2x10 AMPG AVT-10 57 OH", "bank": 0, "family": "2x10 AMPG AVT-10", "models": "Ampeg SVT-210AV bass cab", "source": "cabs" },
+    { "name": "4x10+15+T USA Bass 57 A1 ML", "bank": 1, "family": "4x10+15+T USA Bass", "models": "MESA/Boogie PowerHouse PH 1000 bass cab (1x15, 4x10, horn)", "source": "cabs" },
+    { "name": "4x10 Bassguy 57", "bank": 1, "family": "4x10 Bassguy", "models": "Fender Bassman 4x10", "source": "cabs" },
+    { "name": "4x10 Bassguy B+G 87 C1 VH", "bank": 1, "family": "4x10 Bassguy B+G", "models": "'59 Fender Bassman 4x10 with Alnico Blue and Gold speakers", "source": "cabs" },
+    { "name": "2x15 AC406 RE20+PZM DB", "bank": 1, "family": "2x15 AC406", "models": "Acoustic 406 2x15 bass cab (the Acoustic 360's cabinet)", "source": "cabs" },
+    { "name": "4x10 GeekRB D12+PZM DB", "bank": 1, "family": "4x10 GeekRB", "models": "Gallien-Krueger 410RBH 4x10 plus tweeter bass cab", "source": "cabs" },
+    { "name": "1x15 TRAEL 441+PZM DB", "bank": 0, "family": "1x15 TRAEL", "models": "Trace Elliot 1x15 TE1518 bass cab", "source": "cabs" },
+    { "name": "1x12 WMAN1 160+PZM DB", "bank": 0, "family": "1x12 WMAN1", "models": "SWR Workingman's 12 combo 1x12 plus tweeter", "source": "cabs" },
+    { "name": "8x10 SV BASS (RW)", "bank": 3, "family": "8x10 SV BASS", "models": "Ampeg SVT-810 bass cab with stock SVT 10-inch speakers (Legacy bank)", "source": "cabs" },
+    { "name": "4x10 ALUMINUM BASS (RW)", "bank": 3, "family": "4x10 ALUMINUM BASS", "models": "Hartke 4x10 bass cab with aluminium-cone drivers (Legacy bank)", "source": "cabs" },
+    { "name": "1x15 L.A. BASS", "bank": 3, "family": "1x15 L.A. BASS", "models": "SWR 1x15 bass cab (Legacy bank)", "source": "cabs" },
+    { "name": "1x15 SV BASS M88", "bank": 3, "family": "1x15 SV BASS", "models": "1x15 bass cab, Beyerdynamic M88 (Legacy bank)", "source": "cabs" }
+  ],
+  "dynaCabs": [
+    { "name": "8x10 SV BASS", "models": "Ampeg SVT 8x10 bass cab", "source": "cabs" },
+    { "name": "1x15 PORTABASS", "models": "Ampeg Portaflex 1x15 (Eminence)", "source": "cabs" },
+    { "name": "1x15 HEART KEY", "models": "Hartke bass combo 1x15 (HyDrive)", "source": "cabs" },
+    { "name": "2x10 HEART KEY", "models": "Hartke bass combo 2x10 (HyDrive paper/aluminium)", "source": "cabs" },
+    { "name": "4x10 BASSGUY RI", "models": "Fender '59 Bassman reissue 4x10", "source": "cabs" }
+  ],
+  "effects": [
+    { "block": "Compressor", "use": "the most common bass effect: steady levels and sustain, often first in the chain" },
+    { "block": "Multiband Compressor", "use": "control the lows separately from the mids and highs; keeps the low end steady under a driven top" },
+    { "block": "Graphic EQ", "use": "bass amps such as the MESA Bass 400 and many rigs shape the tone with a graphic EQ" },
+    { "block": "Filter", "use": "envelope filter (auto-wah) funk tones, with an Envelope Follower modifier" },
+    { "block": "Pitch", "use": "octave down or up; set its tracking range to bass" },
+    { "block": "Synth", "use": "synth-bass tones that follow the playing" },
+    { "block": "Chorus", "use": "raise its high-pass (or lower its Bass) so the low end stays clear of the modulation" }
+  ]
+}

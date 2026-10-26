@@ -35,6 +35,9 @@ namespace Fractal.Application
 		// The player allows a DynaCab (multi-mic cab) in place of a factory cab; without it the Cab stays a factory cab.
 		public bool AllowDynaCab { get; init; }
 
+		// Bass adds the bass section to the system prompt and relaxes the guitar-only repairs; Guitar leaves both as they were.
+		public ToneDesignInstrument Instrument { get; init; }
+
 		public string GetPromptWithDeviceProfile()
 		{
 			ValidateSections();

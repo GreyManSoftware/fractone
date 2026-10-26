@@ -42,7 +42,7 @@ namespace Fractal.Application
 		// Fits the FM9 Parametric EQ, starting from the EQ the wet take was recorded through (see Fm9ParametricEq.Recorded).
 		public WaveToneMatchingResult MatchParametricToneRefinement(
 			Stream userStream, ToneMatchWindow userWindow, Stream targetStream, ToneMatchWindow targetWindow,
-			IReadOnlyList<ParametricEqBand> recordedEq)
+			IReadOnlyList<ParametricEqBand> recordedEq, ToneDesignInstrument instrument = ToneDesignInstrument.Guitar)
 		{
 			ArgumentNullException.ThrowIfNull(userWindow);
 			ArgumentNullException.ThrowIfNull(targetWindow);
@@ -50,7 +50,9 @@ namespace Fractal.Application
 			WetToneMatchResult matching = _matcher.MatchParametric(
 				WaveFileReader.ReadChannelWindow(userStream, userWindow.StartSeconds, userWindow.LengthSeconds),
 				WaveFileReader.ReadChannelWindow(targetStream, targetWindow.StartSeconds, targetWindow.LengthSeconds),
-				new ParametricEqMatchSettings(recordedEq, Fm9ParametricEq.Limits, Fm9ParametricEq.MaximumFitGainDecibels));
+				instrument == ToneDesignInstrument.Bass
+					? ParametricEqMatchSettings.ForBass(recordedEq, Fm9ParametricEq.Limits, Fm9ParametricEq.MaximumFitGainDecibels)
+					: new ParametricEqMatchSettings(recordedEq, Fm9ParametricEq.Limits, Fm9ParametricEq.MaximumFitGainDecibels));
 			return Complete(matching);
 		}
 

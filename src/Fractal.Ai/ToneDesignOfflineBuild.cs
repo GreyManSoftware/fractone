@@ -45,7 +45,8 @@ namespace Fractal.Ai
 		// hold, Ride routes, unverifiable evidence downgraded, label substitutions, device ranges, repeated EQ, block levels and
 		// the production safety policy.
 		public static ToneDesignProposal Repair(ToneDesignProposal proposal, IToneDesignEffectCatalog? effects,
-			IReadOnlyList<ToneDesignEvidenceCitationBinding> citations, List<string> adjustments)
+			IReadOnlyList<ToneDesignEvidenceCitationBinding> citations, List<string> adjustments,
+			ToneDesignInstrument instrument = ToneDesignInstrument.Guitar)
 		{
 			ArgumentNullException.ThrowIfNull(proposal);
 			ArgumentNullException.ThrowIfNull(adjustments);
@@ -57,7 +58,7 @@ namespace Fractal.Ai
 			repaired = ToneDesignProposalQualityEvaluator.ClampToDeviceRanges(repaired, adjustments);
 			repaired = ToneDesignProposalQualityEvaluator.RemoveRepeatedEq(repaired, adjustments);
 			repaired = ToneDesignProposalQualityEvaluator.KeepBlockLevels(repaired, adjustments);
-			return Fm9ProductionSafetyPolicy.Repair(repaired, adjustments);
+			return Fm9ProductionSafetyPolicy.Repair(repaired, adjustments, instrument);
 		}
 	}
 }

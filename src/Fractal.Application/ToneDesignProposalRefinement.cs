@@ -14,6 +14,10 @@ namespace Fractal.Application
 		// JSON when false, so every context saved before the option serialises exactly as it did.
 		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
 		public bool AllowDynaCab { get; init; }
+
+		// Bass or guitar; left out of the stored JSON for Guitar, so every context saved before bass presets reads as Guitar.
+		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+		public ToneDesignInstrument Instrument { get; init; }
 	}
 
 	public sealed record ToneDesignProposalRefinementRequest(
@@ -133,7 +137,7 @@ namespace Fractal.Application
 				Player's request: {request.Instruction.ReplaceLineEndings(" ")}
 				Original target: {request.Context.TargetSummary}
 				Device: {request.Context.DeviceProfile.DisplayName}; Input {request.Context.InputBlockInstance}; Output {request.Context.OutputBlockInstance}.
-				Guitar and output: {request.Context.PickupConfiguration}; {request.Context.OutputDevice}.
+				{(request.Context.Instrument == ToneDesignInstrument.Bass ? "Bass" : "Guitar")} and output: {request.Context.PickupConfiguration}; {request.Context.OutputDevice}.
 				Return the complete revised preset. Change whatever the request needs (amp, drive or cab models, settings, effects, modifiers, channels, scenes); keep everything else at its original value. If the player asks about this preset, its gear or its sound, answer briefly in the summary and say what changed. Anything else is outside FracTone: return the preset unchanged and say so in the summary.
 				Current preset JSON:
 				{proposalJson}
@@ -220,6 +224,7 @@ namespace Fractal.Application
 					Progress = progress,
 					UsageObserver = request.UsageObserver,
 					AllowDynaCab = request.Context.AllowDynaCab,
+					Instrument = request.Context.Instrument,
 					Refinement = new ToneDesignRefinementContext(request.OriginalProposal, request.Instruction)
 				},
 				cancellationToken);

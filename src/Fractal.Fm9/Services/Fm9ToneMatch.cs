@@ -12,7 +12,8 @@ namespace Fractal.Fm9
 		string WetRecording,
 		string TargetRecording)
 	{
-		// Where to put the fitted bands: a Parametric EQ 1 channel. Defaults to the first channel no scene plays.
+		// Where to put the fitted bands: a Parametric EQ 1 channel. Defaults to the first channel no scene plays, else the
+		// channel NewScene played if no other scene plays it (that scene is rewritten to play the fit anyway).
 		public string? EqChannel { get; init; }
 		// A scene that copies the recorded one but plays the fitted channel; none leaves the scenes as they were.
 		public int? NewScene { get; init; }
@@ -51,7 +52,7 @@ namespace Fractal.Fm9
 			ToneDesignBlockProposal peq = Fm9ParametricEq.Find(proposal) ?? throw new InvalidOperationException(
 				"The preset has no Parametric EQ 1 to hold the match. Add one into a shunt or empty cell first.");
 			Fm9UploadedBlock peqBlock = preset.Find(Fm9ParametricEq.BlockType, 1)!;
-			string channel = request.EqChannel is { } asked ? Fm9Names.Letter(Fm9Names.Channel(asked)) : FreeChannel(preset, peqBlock);
+			string channel = request.EqChannel is { } asked ? Fm9Names.Letter(Fm9Names.Channel(asked)) : DefaultChannel(preset, peqBlock, request.NewScene);
 			IReadOnlyList<ParametricEqBand> recorded = Fm9ParametricEq.Recorded(proposal, request.RecordedScene);
 			ToneDesignSceneProposal source = proposal.Scenes[request.RecordedScene - 1];
 			ToneDesignSceneBlockSetting sourcePeq = source.BlockSettings.Single(setting =>
@@ -116,13 +117,21 @@ namespace Fractal.Fm9
 				recordedText, match.ParametricEq.Select(Describe).ToArray(), match.Warnings, edit, previewPath);
 		}
 
-		// The first Parametric EQ channel no scene plays, so a match never changes what an existing scene sounds like.
-		private static string FreeChannel(Fm9UploadedPreset preset, Fm9UploadedBlock peq)
+		// The first Parametric EQ channel no scene plays, so a match never changes what an existing scene sounds like. Failing
+		// that, the channel the new scene played when only that scene plays it: the new scene is rewritten to play the fit, so
+		// no other scene changes either.
+		private static string DefaultChannel(Fm9UploadedPreset preset, Fm9UploadedBlock peq, int? newScene)
 		{
-			HashSet<int> played = Enumerable.Range(1, Fm9Presets.SceneCount).Select(scene => (int)preset.GetSceneState(peq, scene).Channel).ToHashSet();
+			int[] players = Enumerable.Range(1, Fm9Presets.SceneCount).Select(scene => (int)preset.GetSceneState(peq, scene).Channel).ToArray();
 			for (int channel = 0; channel < Fm9UploadedPreset.ChannelsOf(peq); channel++)
-				if (!played.Contains(channel)) return Fm9Names.Letter(channel);
-			throw new InvalidOperationException("Every Parametric EQ channel is played by a scene; name the channel to overwrite.");
+				if (!players.Contains(channel)) return Fm9Names.Letter(channel);
+			if (newScene is not int scene || scene is < 1 or > Fm9Presets.SceneCount)
+				throw new InvalidOperationException("Every Parametric EQ channel is played by a scene; name the channel to overwrite.");
+			int own = players[scene - 1];
+			int[] others = Enumerable.Range(1, Fm9Presets.SceneCount).Where(other => other != scene && players[other - 1] == own).ToArray();
+			if (others.Length == 0) return Fm9Names.Letter(own);
+			throw new InvalidOperationException($"Every Parametric EQ channel is played by a scene, and scene {scene}'s channel {Fm9Names.Letter(own)} " +
+				$"also plays in scene{(others.Length == 1 ? "" : "s")} {string.Join(", ", others)}; name the channel to overwrite.");
 		}
 
 		private static MultichannelAudioBuffer Read(string path, double start, double length)

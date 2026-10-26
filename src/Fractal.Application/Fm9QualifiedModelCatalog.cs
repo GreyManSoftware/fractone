@@ -91,6 +91,16 @@ namespace Fractal.Application
 				selection = selection with { Name = listed.Groups["name"].Value };
 				block = block with { ModelSelection = selection };
 			}
+			// ...or append the selector ("T808 OD (6)", "Brit 800 2204 High (14)"): a correction round for each one cost
+			// beta jobs their retries (2026-10-15). Only when the full text names no model, so a name ending in brackets stays.
+			else if (Regex.Match(selection.Name, @"^\s*(?<name>\S.*?)\s*\(\s*(?:bank\s*\d+\s*,\s*)?(?:ordinal\s*|#)?\d+\s*\)\s*$",
+				RegexOptions.IgnoreCase) is { Success: true } suffixed &&
+				!Choices.Any(choice => choice.BlockType.Equals(block.BlockType, StringComparison.OrdinalIgnoreCase) &&
+					choice.Name.Equals(selection.Name.Trim(), StringComparison.OrdinalIgnoreCase)))
+			{
+				selection = selection with { Name = suffixed.Groups["name"].Value };
+				block = block with { ModelSelection = selection };
+			}
 			// Small models often put the selector in the name field ("28", or "1:452" as bank:type for a Cab); when it
 			// equals the authored selector it identifies the same model.
 			string numericName = selection.Name.Trim();
@@ -349,7 +359,9 @@ namespace Fractal.Application
 		private static readonly int[] FirmwareCabBanks = [0, 1, 3];
 
 		// One representative per cabinet family (its first 57-miked entry) from Factory 1 and 2: short enough for the prompt,
-		// broad enough that the model picks a real cabinet instead of guessing names. Legacy duplicates these families.
+		// broad enough that the model picks a real cabinet instead of guessing names. Legacy duplicates these families. The
+		// bass families are added from the bass roster: several have no 57-miked entry (the Acoustic 2x15, the GK and Trace
+		// Elliot cabs) and the SVT 8x10 exists only in Legacy.
 		public static IReadOnlyList<Fm9QualifiedModelChoice> CabMenu { get; } = Choices
 			.Where(choice => choice.BlockType == "Cab" && choice.Bank is 0 or 1)
 			.OrderBy(choice => choice.Bank).ThenBy(choice => choice.Ordinal)
@@ -357,6 +369,8 @@ namespace Fractal.Application
 			.Where(entry => entry.family.Success)
 			.DistinctBy(entry => entry.family.Groups[1].Value, StringComparer.OrdinalIgnoreCase)
 			.Select(entry => entry.choice)
+			.Concat(Fm9BassRoster.Cabs.Select(cab => Resolve("Cab", cab.Name, cab.Bank)))
+			.DistinctBy(choice => (choice.Bank, choice.Ordinal))
 			.OrderBy(choice => choice.Name, StringComparer.Ordinal)
 			.ToArray();
 

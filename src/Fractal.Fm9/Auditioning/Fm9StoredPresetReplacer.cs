@@ -76,6 +76,11 @@ namespace Fractal.Companion.Auditioning
 		// kept when a write fails, because they are what recovery needs.
 		public bool KeepEvidence { get; init; } = true;
 
+		// Whether the target may be selected when it is not showing in Scene 1. Selecting a preset reloads it from flash and
+		// discards the edit buffer, so a caller storing the edit buffer itself turns this off: the write is then refused
+		// before anything on the FM9 changes.
+		public bool SelectsTarget { get; init; } = true;
+
 		private readonly int? _stagingPresetNumber;
 		private readonly Gen3Device _device;
 
@@ -157,6 +162,10 @@ namespace Fractal.Companion.Auditioning
 			{
 				_ = await new Fm9TargetVerifier(_transport).VerifyAsync(ContextPresetNumber, RequiredSceneNumber, cancellationToken);
 				return;
+			}
+			catch (InvalidOperationException exception) when (!SelectsTarget)
+			{
+				throw new InvalidOperationException($"{exception.Message} Nothing was changed: this write never selects a preset.", exception);
 			}
 			catch (InvalidOperationException) { }
 			try

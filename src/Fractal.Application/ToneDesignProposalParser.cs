@@ -46,12 +46,16 @@ namespace Fractal.Application
 				JsonElement root = document.RootElement;
 				string summary = ReadRequiredString(root, "summary");
 				JsonElement blocksElement = GetRequiredArray(root, "blocks");
-				JsonElement cautionsElement = GetRequiredArray(root, "cautions");
+				// A missing array means no cautions: defaulting beats spending a correction round on it.
+				JsonElement cautionsElement = root.TryGetProperty("cautions", out JsonElement optionalCautions) &&
+					optionalCautions.ValueKind == JsonValueKind.Null
+					? default
+					: GetOptionalArray(root, "cautions");
 				IReadOnlyList<ToneDesignRoute> routes = ReadRoutes(root);
 				IReadOnlyList<ToneDesignEvidenceConclusion> evidence = ReadEvidence(root);
 
 				if (blocksElement.GetArrayLength() > MaximumBlocks ||
-					cautionsElement.GetArrayLength() > MaximumCautions ||
+					(cautionsElement.ValueKind == JsonValueKind.Array && cautionsElement.GetArrayLength() > MaximumCautions) ||
 					routes.Count > MaximumRoutes ||
 					evidence.Count > MaximumEvidenceConclusions)
 				{
@@ -129,7 +133,9 @@ namespace Fractal.Application
 
 				List<string> cautions = [];
 
-				foreach (JsonElement caution in cautionsElement.EnumerateArray())
+				foreach (JsonElement caution in cautionsElement.ValueKind == JsonValueKind.Array
+					? cautionsElement.EnumerateArray()
+					: Enumerable.Empty<JsonElement>())
 				{
 					if (caution.ValueKind != JsonValueKind.String ||
 						string.IsNullOrWhiteSpace(caution.GetString()))
@@ -314,6 +320,11 @@ namespace Fractal.Application
 			}
 
 			return property.GetString()!;
+		}
+
+		private static JsonElement GetOptionalArray(JsonElement parent, string propertyName)
+		{
+			return parent.TryGetProperty(propertyName, out _) ? GetRequiredArray(parent, propertyName) : default;
 		}
 
 		private static JsonElement GetRequiredArray(JsonElement parent, string propertyName)

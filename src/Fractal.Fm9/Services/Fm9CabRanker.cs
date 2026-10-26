@@ -17,10 +17,22 @@ namespace Fractal.Fm9
 	// A measured DynaCab placement: type and mic as the Cab block names them, "Dyna Cab" position (0-10) and Distance (cm).
 	public sealed record Fm9DynaCabPlacement(string Type, string Mic, int Position, int DistanceCentimetres);
 
-	// Bank and Type are -1 for a DynaCab placement, which DynaCab names instead.
+	// Which Parametric EQ a ranking returns with each cab. Cabs are always ranked with the gentle EQ, so they compare
+	// fairly; Full then refits the returned cabs' EQ within the PEQ's full fitting ranges, as tone_match fits. On Ride
+	// (2026-10-23) the player clearly preferred a full refit on his chosen cab to the gentle fit, which hit its caps.
+	public enum Fm9CabEqFit
+	{
+		Full,
+		Gentle
+	}
+
+	// Bank and Type are -1 for a DynaCab placement, which DynaCab names instead. GapDecibels is the ranking gap, with the
+	// gentle EQ; when Eq is a full refit, FullEqGapDecibels is the gap with it.
 	public sealed record Fm9CabCandidate(int Bank, int Type, string Name, double GapDecibels, double GapWithoutEqDecibels,
 		IReadOnlyList<ParametricEqBand> Eq, Fm9DynaCabPlacement? DynaCab = null)
 	{
+		public double? FullEqGapDecibels { get; init; }
+
 		// The Cab channel settings that play this cab from slot 1 alone, by name as set_parameters and set_channel take them.
 		// Mode is always set: a channel copied from one in the other mode would otherwise keep playing the old cab.
 		public IReadOnlyDictionary<string, string> CabSettings => DynaCab is { } placement
@@ -45,15 +57,16 @@ namespace Fractal.Fm9
 	}
 
 	// Ranks every factory cab for a song: which one cab, with a gentle Parametric EQ after it, comes closest to an isolated
-	// stem. A cab is a fixed filter, so one re-amp of the scene with its Cab (and any EQ after it) bypassed predicts them
+	// stem. The ranking is a shortlist: the cab is chosen by the era's gear and the player's ear, then its EQ fitted fully. A cab is a fixed filter, so one re-amp of the scene with its Cab (and any EQ after it) bypassed predicts them
 	// all: take + the cab's measured curve (fm9-12-cab-curves.json) + the fitted EQ, against the stem. Checked on the FM9
 	// (Ride, 2026-10-14): two predictions re-amped for real came within 0.04 dB of the measured gap. DynaCab placements
 	// (fm9-12-dynacab-curves.json) were measured on the same rig, so they rank on the same scale. The gap is a shortlist,
 	// not a verdict: it rewards the low-mid body a stem carries from bleed and mastering, and players chose by ear.
 	public static class Fm9CabRanker
 	{
-		// Gentle: no EQ move beyond this, and only broad bands (GentleLimits). Fits allowed 12 dB or Q 6 put a needle on
-		// every band of every cab and stopped telling cabs apart; the cab should do the shaping.
+		// Gentle, for ranking only: no EQ move beyond this, and only broad bands (GentleLimits). Fits allowed 12 dB or Q 6
+		// put a needle on every band of every cab and stopped telling cabs apart. The returned EQ is refitted fully
+		// (Fm9CabEqFit.Full) unless the caller asks for the gentle one.
 		public const double DefaultMaximumEqDecibels = 3;
 
 		public static IReadOnlyList<ParametricEqBandLimits> GentleLimits { get; } = Fm9ParametricEq.Limits
@@ -92,7 +105,7 @@ namespace Fractal.Fm9
 
 		public static IReadOnlyList<Fm9CabCandidate> Rank(MultichannelAudioBuffer noCabTake, MultichannelAudioBuffer stem,
 			int count = 10, string? nameFilter = null, double maximumEqDecibels = DefaultMaximumEqDecibels,
-			Fm9CabSource include = Fm9CabSource.Factory)
+			Fm9CabSource include = Fm9CabSource.Factory, Fm9CabEqFit eq = Fm9CabEqFit.Full)
 		{
 			ArgumentNullException.ThrowIfNull(noCabTake);
 			ArgumentNullException.ThrowIfNull(stem);
@@ -100,19 +113,21 @@ namespace Fractal.Fm9
 			double[] frequencies = Frequencies.Where(frequency => frequency <= top).ToArray();
 			double[] take = WetToneMatcher.ActiveSpectrumDecibels(noCabTake, frequencies, HalfBandOctaves);
 			double[] target = WetToneMatcher.ActiveSpectrumDecibels(stem, frequencies, HalfBandOctaves);
-			return Rank(frequencies.Select((_, index) => target[index] - take[index]).ToArray(), count, nameFilter, maximumEqDecibels, include);
+			return Rank(frequencies.Select((_, index) => target[index] - take[index]).ToArray(), count, nameFilter, maximumEqDecibels, include, eq);
 		}
 
 		// Ranks from the difference (dB) the cab and EQ must make, stem minus no-cab take, at the first need.Length of
 		// Frequencies. Factory cabs only by default: DynaCab placements are an option until players' ears say mixing helps.
 		public static IReadOnlyList<Fm9CabCandidate> Rank(IReadOnlyList<double> need, int count = 10, string? nameFilter = null,
-			double maximumEqDecibels = DefaultMaximumEqDecibels, Fm9CabSource include = Fm9CabSource.Factory) =>
-			Rank(need, count, nameFilter, maximumEqDecibels, include, roster: null);
+			double maximumEqDecibels = DefaultMaximumEqDecibels, Fm9CabSource include = Fm9CabSource.Factory,
+			Fm9CabEqFit eq = Fm9CabEqFit.Full) =>
+			Rank(need, count, nameFilter, maximumEqDecibels, include, roster: null, eq);
 
 		// Ranks only the cabs the roster admits (bank, type, DynaCab placement). Each fit is costly, so tests rank a target
 		// among a few decoys; every caller in the product ranks the whole roster.
 		internal static IReadOnlyList<Fm9CabCandidate> Rank(IReadOnlyList<double> need, int count, string? nameFilter,
-			double maximumEqDecibels, Fm9CabSource include, Func<int, int, Fm9DynaCabPlacement?, bool>? roster)
+			double maximumEqDecibels, Fm9CabSource include, Func<int, int, Fm9DynaCabPlacement?, bool>? roster,
+			Fm9CabEqFit eq = Fm9CabEqFit.Gentle)
 		{
 			ArgumentNullException.ThrowIfNull(need);
 			Curves curves = Bundled.Value;
@@ -135,17 +150,32 @@ namespace Fractal.Fm9
 				throw new ArgumentException($"No {(include == Fm9CabSource.Factory ? "factory cab" : include == Fm9CabSource.DynaCab ? "DynaCab placement" : "cab")}'s name contains '{nameFilter}'.", nameof(nameFilter));
 			IReadOnlyList<ParametricEqBand> flat = Fm9ParametricEq.Limits.Select((limit, band) =>
 				new ParametricEqBand(limit.Shape, Fm9ParametricEq.DefaultFrequencies[band], Fm9ParametricEq.DefaultQ, 0)).ToArray();
-			return cabs.OrderBy(cab => cab.Estimate).Take(Math.Max(FittedCandidates, count))
+			(double[] Wanted, Fm9CabCandidate Candidate)[] ranked = cabs.OrderBy(cab => cab.Estimate).Take(Math.Max(FittedCandidates, count))
 				.AsParallel().WithDegreeOfParallelism(MaxParallelism)
 				.Select(cab =>
 				{
-					IReadOnlyList<ParametricEqBand> eq = ParametricEqFitter.Fit(frequencies, cab.Wanted, GentleLimits, flat,
+					IReadOnlyList<ParametricEqBand> gentle = ParametricEqFitter.Fit(frequencies, cab.Wanted, GentleLimits, flat,
 						maximumEqDecibels, DeviceSampleRate, weights);
-					double[] response = ParametricEqResponse.Decibels(eq, frequencies, DeviceSampleRate);
-					double gap = Gap(Centre(cab.Wanted.Select((value, index) => value - response[index]).ToArray(), weights), weights);
-					return new Fm9CabCandidate(cab.Cab.Bank, cab.Cab.Type, cab.Cab.Name, Math.Round(gap, 2), Math.Round(cab.Raw, 2), eq, cab.Cab.DynaCab);
+					return (cab.Wanted, Candidate: new Fm9CabCandidate(cab.Cab.Bank, cab.Cab.Type, cab.Cab.Name,
+						Math.Round(Residual(cab.Wanted, gentle, frequencies, weights), 2), Math.Round(cab.Raw, 2), gentle, cab.Cab.DynaCab));
 				})
-				.OrderBy(candidate => candidate.GapDecibels).ThenBy(candidate => candidate.GapWithoutEqDecibels).Take(count).ToArray();
+				.OrderBy(entry => entry.Candidate.GapDecibels).ThenBy(entry => entry.Candidate.GapWithoutEqDecibels).Take(count).ToArray();
+			if (eq == Fm9CabEqFit.Gentle)
+				return ranked.Select(entry => entry.Candidate).ToArray();
+			// The final EQ for a chosen cab: the PEQ's full fitting ranges, started from the gentle fit.
+			return ranked.AsParallel().AsOrdered().WithDegreeOfParallelism(MaxParallelism).Select(entry =>
+			{
+				IReadOnlyList<ParametricEqBand> full = ParametricEqFitter.Fit(frequencies, entry.Wanted, Fm9ParametricEq.Limits,
+					entry.Candidate.Eq, Fm9ParametricEq.MaximumFitGainDecibels, DeviceSampleRate, weights);
+				return entry.Candidate with { Eq = full, FullEqGapDecibels = Math.Round(Residual(entry.Wanted, full, frequencies, weights), 2) };
+			}).ToArray();
+		}
+
+		// The weighted gap left once the EQ is applied.
+		private static double Residual(double[] wanted, IReadOnlyList<ParametricEqBand> eq, double[] frequencies, double[] weights)
+		{
+			double[] response = ParametricEqResponse.Decibels(eq, frequencies, DeviceSampleRate);
+			return Gap(Centre(wanted.Select((value, index) => value - response[index]).ToArray(), weights), weights);
 		}
 
 		// Factory and DynaCab ranked together (include Both), so DynaCab wins only on a smaller gap; without DynaCab allowed

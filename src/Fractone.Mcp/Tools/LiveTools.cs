@@ -47,9 +47,9 @@ namespace Fractone.Mcp.Tools
 			Fm9Context.Run(async () => $"Scene {await context.Live().SelectSceneAsync(scene, cancellationToken)} is playing.");
 
 		[McpServerTool(Name = "store_edit_buffer", Destructive = true, Idempotent = true, OpenWorld = false)]
-		[Description("Stores what the FM9 is playing now (the edit buffer, live edits included) into a preset slot, replacing what is there, through the same checked store as store_preset (writable slots, backup, verify, confirm). The buffer is saved to a file first, which is what gets stored. If the result's status is confirm, ask the user and call again with the code.")]
+		[Description("Stores what the FM9 is playing now (the edit buffer, live edits included) into a preset slot, replacing what is there, through the same checked store as store_preset (writable slots, backup, verify, confirm). The buffer is saved to a file first, which is what gets stored; the store runs in Scene 1 (selected live, edits kept) and the scene showing is selected again afterwards. If the result's status is confirm, ask the user and call again with the code.")]
 		public Task<Fm9EditBufferStoreOutcome> StoreEditBuffer(
-			[Description("Preset slot, 0-511. Usually the preset showing.")] int slot,
+			[Description("Preset slot, 0-511: the preset showing (storing into another is refused, since selecting it would discard the buffer).")] int slot,
 			[Description("The code a previous call returned, when writes need confirming.")] string? confirmation = null,
 			CancellationToken cancellationToken = default) =>
 			Fm9Context.Run(async () =>

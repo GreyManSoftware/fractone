@@ -47,6 +47,16 @@ namespace Fractal.Core
 	{
 		public const double DefaultGuardHz = 90;
 		public double GuardHz { get; init; } = DefaultGuardHz;
+		// The analysis starts here: 50 Hz covers guitar; a bass fundamental reaches down to about 41 Hz (low E).
+		public const double DefaultLowestHz = 50;
+		public double LowestHz { get; init; } = DefaultLowestHz;
+
+		// A bass stem is the low end itself: it is fitted from 40 Hz up, rather than kept below the guitar's bleed guard.
+		public const double BassLowestHz = 40;
+
+		public static ParametricEqMatchSettings ForBass(IReadOnlyList<ParametricEqBand> recordedEq,
+			IReadOnlyList<ParametricEqBandLimits> limits, double maximumGainDecibels) =>
+			new(recordedEq, limits, maximumGainDecibels) { GuardHz = BassLowestHz, LowestHz = BassLowestHz };
 		// FM9 processing runs at 48 kHz; the fitted settings are what the device stores, whatever the recording's rate.
 		public int DeviceSampleRate { get; init; } = 48_000;
 	}
@@ -143,8 +153,9 @@ namespace Fractal.Core
 			Validate(user);
 			Validate(target);
 			double upperFrequency = Math.Min(12000, Math.Min(user.SampleRate, target.SampleRate) * 0.45);
+			// Sixth-octave steps from the lowest analysed frequency (50 Hz for guitar, 40 Hz for bass).
 			double[] frequencies = Enumerable.Range(0, 64)
-				.Select(index => 50 * Math.Pow(2, index / 6.0))
+				.Select(index => settings.LowestHz * Math.Pow(2, index / 6.0))
 				.TakeWhile(frequency => frequency <= upperFrequency).ToArray();
 			Profile current = Analyze(user, frequencies);
 			Profile reference = Analyze(target, frequencies);
@@ -157,7 +168,7 @@ namespace Fractal.Core
 			if (current.RmsDecibels < -50 || reference.RmsDecibels < -50)
 			{
 				return Refuse(WetToneMatchStatus.InsufficientSignal,
-					"One recording has insufficient active guitar signal. Silence and noise cannot establish an EQ match.",
+					"One recording has insufficient active signal. Silence and noise cannot establish an EQ match.",
 					current, reference);
 			}
 			double currentFloor = current.Powers.Max() * 0.00001;
@@ -198,7 +209,8 @@ namespace Fractal.Core
 				filtered, filteredProfile, reference,
 				"The preview swaps the recording's Parametric EQ for the fitted one. Nothing on your FM9 changes until you apply it to the preset and load that.",
 				out List<string> warnings);
-			warnings.Add($"Below {settings.GuardHz:0} Hz the recording's existing EQ is kept: isolated stems often carry bass or kick bleed there.");
+			if (settings.GuardHz > settings.LowestHz)
+				warnings.Add($"Below {settings.GuardHz:0} Hz the recording's existing EQ is kept: isolated stems often carry bass or kick bleed there.");
 			double[] fittedResponse = ParametricEqResponse.Decibels(fitted, fittingFrequencies, settings.DeviceSampleRate);
 			Profile previewProfile = Analyze(preview, frequencies);
 			return new WetToneMatchResult(WetToneMatchStatus.Matched,

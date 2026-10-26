@@ -218,12 +218,15 @@ namespace Fractone.Mcp.Tests
 	public sealed class ToneToolsTests
 	{
 		[Fact]
-		public void RankCabsTakesFactoryDynaCabOrBoth()
+		public void RankCabsTakesFactoryDynaCabOrBothAndAFullEqUnlessAskedForTheGentleOne()
 		{
 			Assert.Equal(Fm9CabSource.Factory, ToneTools.CabSource(null));
 			Assert.Equal(Fm9CabSource.DynaCab, ToneTools.CabSource("DynaCab"));
 			Assert.Equal(Fm9CabSource.Both, ToneTools.CabSource("both"));
 			Assert.Throws<ArgumentException>(() => ToneTools.CabSource("user"));
+			Assert.Equal(Fm9CabEqFit.Full, ToneTools.EqFit(null));
+			Assert.Equal(Fm9CabEqFit.Gentle, ToneTools.EqFit("Gentle"));
+			Assert.Throws<ArgumentException>(() => ToneTools.EqFit("capped"));
 		}
 	}
 

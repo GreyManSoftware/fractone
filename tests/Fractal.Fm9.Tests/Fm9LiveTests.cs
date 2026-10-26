@@ -109,18 +109,55 @@ namespace Fractal.Fm9.Tests
 			Assert.Equal(6, _fm9.Scene);
 		}
 
-		[DictionaryFact]
-		public async Task TheEditBufferIsStoredWithItsLiveEditsEvenWhileUnsavedEditsAreGuarded()
+		// From another scene the store selects Scene 1 (the verified store's scene) and returns to the scene showing; the
+		// stored copy names Scene 1 in body word 0, the only difference from the buffer.
+		[DictionaryTheory]
+		[InlineData(1)]
+		[InlineData(3)]
+		public async Task TheEditBufferIsStoredWithItsLiveEditsEvenWhileUnsavedEditsAreGuarded(int showing)
 		{
+			await Live().SelectSceneAsync(showing, CancellationToken.None);
 			await Live().SetAsync(new("Amp", 1), new Dictionary<string, string> { ["Gain"] = "6" }, null, CancellationToken.None);
 			Fm9PresetDump edited = _fm9.EditBuffer!;
 
 			(Fm9StoreResult result, string file) = await Device(Fm9Safeguards.Careful).StoreEditBufferAsync(505, null, CancellationToken.None);
 
 			Assert.True(result.Verified);
-			Assert.True(edited.HasSameRawPatch(_fm9.Slots[505]));
-			Assert.True(File.Exists(file));
+			ReadOnlySpan<byte> stored = Fm9PresetBodyDecoder.Decode(_fm9.Slots[505]).Bytes.Span;
+			Assert.True(stored[2..].SequenceEqual(Fm9PresetBodyDecoder.Decode(edited).Bytes.Span[2..]));
+			Assert.Equal(0, BitConverter.ToUInt16(stored[..2]));
+			Assert.Equal(showing, _fm9.Scene);
+			Assert.True(edited.HasSameRawPatch(Fm9PresetDump.Parse(File.ReadAllBytes(file))));
 			Assert.NotNull(result.Backup);
+		}
+
+		// A refused store leaves the edits playing in the preset and scene showing. It never selects a preset (that reloads
+		// it from flash), and a failure once the import has begun puts the captured buffer back: on 2026-10-23 a store
+		// refused from Scene 6 had selected 505 and restored its stored copy, so the next store kept the old preset.
+		[DictionaryTheory]
+		[InlineData("another slot", 1)]
+		[InlineData("another slot", 6)]
+		[InlineData("import changed", 1)]
+		[InlineData("import changed", 6)]
+		public async Task ARefusedEditBufferStoreLeavesTheEditsPlaying(string refusal, int showing)
+		{
+			_fm9.Slots[504] = _metallica.WithPresetName("Other");
+			await Live().SelectSceneAsync(showing, CancellationToken.None);
+			await Live().SetAsync(new("Amp", 1), new Dictionary<string, string> { ["Gain"] = "6" }, null, CancellationToken.None);
+			Fm9PresetDump edited = _fm9.EditBuffer!;
+			int imports = 0;
+			if (refusal == "import changed")
+				_fm9.OnImport = dump => ++imports == 1 ? dump.WithPresetName("Corrupted") : dump;
+
+			await Assert.ThrowsAsync<InvalidOperationException>(() =>
+				Device(Fm9Safeguards.Careful).StoreEditBufferAsync(refusal == "another slot" ? 504 : 505, null, CancellationToken.None));
+
+			Assert.Equal(505, _fm9.Preset);
+			Assert.Equal(showing, _fm9.Scene);
+			Assert.True(Fm9PresetBodyDecoder.Decode(edited).Bytes.Span.SequenceEqual(Fm9PresetBodyDecoder.Decode(_fm9.EditBuffer!).Bytes.Span));
+			Assert.Equal(edited.PresetName, _fm9.EditBuffer!.PresetName);
+			Assert.Equal(0, _fm9.Stores);
+			Assert.True(_metallica.HasSameRawPatch(_fm9.Slots[505]));
 		}
 
 		[DictionaryFact]

@@ -1,6 +1,6 @@
 ---
 name: fractone-tone-match
-description: Match an FM9 preset to a target recording: pick a factory cab and fit a gentle Parametric EQ with the FracTone tools. Use when the user wants a preset to sound like a specific recording.
+description: Match an FM9 preset to a target recording: fit the Amp's input, shortlist factory cabs, A/B them by ear, then fully fit the Parametric EQ. Use when the user wants a preset to sound like a recording.
 ---
 
 # FM9 tone matching
@@ -37,6 +37,9 @@ Output block's master Level, which moves every scene. Before writing to a shared
    - Use `wetStart`, `targetStart` and `length` when the files don't start at the same point in the part.
 3. Report the deviation before and after, and the fitted bands.
 4. Offer the preview for listening, then `audition` of the new file so the user can compare the scenes.
+5. **Refit after any amp or drive change.** A fit made before the player's edits is stale: record a new take of the
+   edited scene and run `tone_match` again (Ride, 2026-10-23: the refit after his amp edits took the deviation from
+   1.98 to 0.39 dB, and he clearly preferred it).
 
 ## Capturing a target from a web page
 
@@ -86,15 +89,52 @@ a full mix (the "full mix" hint). Skip it for isolated stems and isolated-guitar
 - Silence at the start of the DI is trimmed up to the first note unless `trim` is given. A silent take means the DI
   didn't reach that scene: check Input 4's cabling and the Output level.
 
+## Fitting the amp's input to the player's guitar (first)
+
+The player's pickups hit the amp harder or softer, darker or brighter, than the artist's did. No cab or EQ after the amp
+can undo that, and the amp is nonlinear, so it is fitted by re-amping, before the cab and the Parametric EQ.
+
+- **Opt-in:** `reamp` with a `stem` runs it only when `inputEq: true` is passed (with or without `match`). Use it only when
+  the scene already matches the stem closely; it can't fix a wrong amp or cab (see preliminary findings below). From up to 8 probes of the DI's loudest 4 s (about 45 s of playing per scene), it fits the Amp's **Input EQ** as
+  one high shelf (800 Hz, within 6 dB) and its **Input Trim** (within 6 dB of where it was) so the take's crest
+  (how hard the amp clips) and spectral tilt from 40 Hz to 5 kHz come closest to the stem's. Bass presets work the same.
+- It starts from the preset's own trim and shelf (a generated preset's pickup settings), so it refines rather than
+  replaces them. An Input EQ of another type that isn't flat is kept; only the trim is fitted.
+- It changes only an Amp channel that no scene outside the list plays; otherwise it says so and skips. Copy the channel
+  to a free one and compose a scene first, as for a cab A/B.
+- It is live and kept as a snapshot first: report the start, the result and the probes (`inputEq` in the reply), and
+  offer `restore_snapshot` if the player doesn't like it. Levelling, the full takes and the match then play the fitted
+  input. If no probe beats the start clearly, the start is put back.
+- Then shortlist the cab, choose it by ear and fit the Parametric EQ fully, as below. The player's ears outrank the
+  score here too.
+
+Preliminary findings (2026-10-23, one session; FM9, Ride DI against Chris's isolated Ride stem; neither base tone was one
+he is happy with yet, so re-check once there is one):
+
+- IIC++ scene, already close (cost 1.55): chose a +4.5 dB high shelf at 800 Hz and -3 dB trim (cost 0.46); run 1 gave
+  +3.9 dB / -3 dB, so it is repeatable. Chris preferred it to the unfitted copy, but it was "a smidge too much high".
+- Brit 800 scene, far from the target (cost 29.5 to 25.2, spectral deviation 5.3 dB): chose -3 dB shelf / -5.2 dB trim.
+  Chris preferred the unfitted scene.
+- So far: use it only when the starting match is already close, since input EQ can't fix a wrong amp or cab. The
+  brightness term looks slightly too strong. Chris chose opt-in over adding guards.
+
 ## Choosing the cab: shortlist, then the player's ears
 
-When a match stays far off, or the user relies on an IR blend, look for a factory cab (or a DynaCab placement) that gets
-close with only a gentle EQ after it. One cab and broad EQ moves of 3 dB or less can beat a downloaded IR (Ride the
-Lightning, 2026-10-14: 3.35 dB with the user's IR blend, 2.75 dB with a factory 4x12 and a gentle PEQ).
+When a match stays far off, or the user relies on an IR blend, look for a factory cab (or a DynaCab placement) and a
+Parametric EQ after it. One cab can beat a downloaded IR (Ride the Lightning, 2026-10-14: 3.35 dB with the user's IR
+blend, 2.75 dB with a factory 4x12 and a gentle PEQ).
 
-**The gap is a shortlist, not a verdict.** It rewards the low-mid body a stem carries from bleed and mastering. On Ride
-the player hated the closest cab ("too much fat", lost the sustained, scooped sound) and found the cab from his own IR
-blend, alone, far closer by ear. Use `rank_cabs` to narrow the field; the player chooses.
+**The method: shortlist, A/B by ear, fit fully, refit after amp edits.**
+
+- **The gap is a shortlist, not a verdict.** `rank_cabs` ranks every cab with a gentle EQ (broad bands, 3 dB at most)
+  so they compare fairly, but the gap rewards the low-mid body a stem carries from bleed and mastering. On Ride the
+  player hated the closest cab ("too much fat", lost the sustained, scooped sound) and found the cab from his own IR
+  blend, the Legacy 4x12 1960B T75, alone, far closer by ear.
+- **The cab is chosen by the era-correct gear and the player's ear**, from the shortlist.
+- **Then the EQ is fitted fully.** On that cab a gentle EQ hit its caps; a full refit after his amp edits (+8.2 dB low
+  shelf at 142 Hz, -6.5 dB at 709 Hz, +3.2 dB at 2.8 kHz, +10.1 dB at 5.3 kHz) took the deviation from 1.98 to 0.39 dB,
+  and he clearly preferred it. `rank_cabs` returns that full fit as `parametricEqSettings` (`eqGapDecibels`) unless
+  `eq: "gentle"` is passed; `tone_match` always fits fully.
 
 1. Re-amp the scene once with its **Cab block and any Parametric EQ you will fit bypassed** (`set_block`, then `reamp`).
    Keep the amp, drive and everything before the cab as they are. If the player plays rather than uses a DI, record a
@@ -109,12 +149,16 @@ blend, alone, far closer by ear. Use `rank_cabs` to narrow the field; the player
    plays onto a channel no scene plays, `set_channel` the returned `cabSettings` there (they set Mode, the cab or the
    DynaCab type, mic, position and Distance in cm, and mute slot 2) plus `Level: "0"`, `Low Cut: "20"`,
    `High Cut: "20000"`, `Proximity: "0"`; then `compose_scene` a free scene as a copy of the original playing that
-   channel. Try the cab alone first; add the returned `parametricEqSettings` on a free Parametric EQ channel as a
-   separate step only if the player wants it.
-5. **Keep the player's post-cab EQ** (e.g. their Graphic EQ) engaged in every comparison scene: it is part of their
+   channel. Try the cab alone first, and let the player choose between the candidates by ear.
+5. **Fit the EQ fully on the chosen cab:** put the returned `parametricEqSettings` (a full fit) on a free Parametric EQ
+   channel, or better, re-amp or record the scene with the chosen cab and run `tone_match`, which fits from the real
+   take. Offer it as its own A/B step.
+6. **Keep the player's post-cab EQ** (e.g. their Graphic EQ) engaged in every comparison scene: it is part of their
    tone, not something the fit replaces.
-6. Level the scenes (`level: true`, `levelTarget: "match <original>"`) so loudness doesn't decide, report the gaps,
+7. Level the scenes (`level: true`, `levelTarget: "match <original>"`) so loudness doesn't decide, report the gaps,
    then let the player listen and choose. Their ears outrank the score.
+8. **Refit after any amp or drive change** the player makes: record a new take and run `tone_match` again on the
+   scene's own EQ channel. The earlier fit was made for the old amp.
 
 ## Judging the result
 
