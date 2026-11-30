@@ -58,7 +58,8 @@ namespace Fractal.Companion.Protocol
 			template = Catalog.Fm9ModelDefaults.Prepare(template, proposal);
 			(ToneDesignProposal templatePart, bool extended) = SplitForTemplate(proposal);
 			Fm9PresetDump built = ApplyTemplate(template, templatePart, presetName);
-			return extended ? Extend(built, proposal, templatePart) : built;
+			// The download holds only what the scenes play: blocks no scene engages are taken out, not left bypassed.
+			return Fm9PresetChainCompactor.WithoutUnusedBlocks(extended ? Extend(built, proposal, templatePart) : built);
 		}
 
 		// Blocks beyond the Ride template, and settings beyond the template's curated ones, are added in a second stage: the

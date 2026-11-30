@@ -126,6 +126,16 @@ namespace Fractal.Companion.Protocol
 			Fm9BlockRecordTemplateProfile.FindFamilyDefinition(blockType)?.Parameters
 				.FirstOrDefault(parameter => string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase))?.ParameterId;
 
+		// The effect ids of every block a modifier in use drives, named or not: such a block must stay in the preset.
+		public static IReadOnlySet<int> TargetEffectIds(Fm9PresetBody body)
+		{
+			ArgumentNullException.ThrowIfNull(body);
+			return Slots(body)
+				.Where(slot => BitConverter.ToUInt16(body.Bytes.Span[(slot.Record.Offset + (17 + Source) * 2)..]) != 0)
+				.Select(slot => (int)BitConverter.ToUInt16(body.Bytes.Span[(slot.Record.Offset + (17 + EffectId) * 2)..]))
+				.ToHashSet();
+		}
+
 		private static IEnumerable<(int Slot, Fm9PresetBlockRecord Record)> Slots(Fm9PresetBody body) =>
 			body.BlockRecords.Where(record => record.ParameterColumns == SlotColumns && record.ParameterRows == 1 && record.Offset >= 12)
 				.Select(record => (Slot: (int)BitConverter.ToUInt16(body.Bytes.Span[(record.Offset - 12)..]), Record: record))
