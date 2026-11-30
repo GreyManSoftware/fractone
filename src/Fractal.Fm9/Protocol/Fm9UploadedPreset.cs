@@ -56,10 +56,13 @@ namespace Fractal.Companion.Protocol
 		public static Fm9UploadedPreset Read(Fm9PresetDump dump)
 		{
 			ArgumentNullException.ThrowIfNull(dump);
-			if (dump.FormatVersion is < OldestFormatVersion or > SupportedFormatVersion)
+			Fm9PresetBody body = Fm9PresetBodyDecoder.Decode(dump);
+			// The FM9 ships unused slots as "<EMPTY>" in an older format (0x013A) with an empty grid. With no blocks there
+			// is no format-specific record to misread, so such a preset reads as empty rather than failing.
+			if (dump.FormatVersion is < OldestFormatVersion or > SupportedFormatVersion
+				&& body.GridCells.Any(cell => cell.EffectId is not null))
 				throw new NotSupportedException(
 					$"This preset uses FM9 preset format 0x{dump.FormatVersion:X4}, which FracTone cannot read yet.");
-			Fm9PresetBody body = Fm9PresetBodyDecoder.Decode(dump);
 			Dictionary<int, Fm9PresetBlockRecord?> records = [];
 			foreach (Fm9PresetBlockRecord record in body.BlockRecords.Where(record => record.Offset >= EffectIdBytesBeforeRecord))
 			{

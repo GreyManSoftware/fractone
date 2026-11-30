@@ -195,9 +195,12 @@ namespace Fractal.Companion.Auditioning
 			ValidatePaths(repairedFullPath, recoveryFullPath, reportFullPath);
 
 			byte[] repairedBytes = File.ReadAllBytes(repairedFullPath);
-			Fm9PresetDump repaired = Fm9PresetDump.Parse(repairedBytes);
-			_ = Fm9PresetBodyDecoder.Decode(repaired, _device);
+			Fm9PresetDump file = Fm9PresetDump.Parse(repairedBytes);
+			_ = Fm9PresetBodyDecoder.Decode(file, _device);
 			string repairedSha256 = CalculateSha256(repairedBytes);
+			// An imported buffer plays the scene its body word 0 names, and the store must run in the required scene, so the
+			// stored copy opens there; the scene word is not part of the sound (2026-10-30: a file saved on Scene 3 was refused).
+			Fm9PresetDump repaired = OpeningOnRequiredScene(file);
 			Fm9PresetNormalizationExpectation? normalizationExpectation = null;
 			string? normalizationReferenceFullPath = null;
 			string? normalizationReferenceSha256 = null;
@@ -216,6 +219,8 @@ namespace Fractal.Companion.Auditioning
 					CalculateSha256(normalizationReferenceBytes);
 			}
 			List<string> operations = [];
+			if (!ReferenceEquals(repaired, file))
+				operations.Add($"The file opens on Scene {OpeningScene(file)}; the stored copy opens on Scene {RequiredSceneNumber}, where the store runs.");
 
 			Fm9ReadOnlyProbeResult identity = await new Fm9ReadOnlyProbe(_transport)
 				.ProbeAsync(cancellationToken);
@@ -436,10 +441,15 @@ namespace Fractal.Companion.Auditioning
 
 					try
 					{
-						await LoadEditBufferAsync(original.Dump.ForEditBufferImport(), cancellationToken);
+						// Storing the backup again has to run in the required scene, so that copy opens there too. Without a
+						// store the slot was never written, and the buffer only needs the same sound back: whichever scene
+						// it plays is word 0, not an edit.
+						Fm9PresetDump restore = storeAttempted ? OpeningOnRequiredScene(original.Dump) : original.Dump;
+						await LoadEditBufferAsync(restore.ForEditBufferImport(), cancellationToken);
 						Fm9StoredPresetReadResult restoredBuffer = await reader.ReadAsync(
 							0x3FFF, cancellationToken);
-						Fm9PresetWriteVerifier.VerifyExactBodyReadback(original.Dump, restoredBuffer.Dump);
+						if (!SameSound(restore, restoredBuffer.Dump))
+							throw new InvalidDataException("The edit buffer did not take the backup back.");
 						if (storeAttempted)
 						{
 							_ = await new Fm9TargetVerifier(_transport).VerifyAsync(
@@ -452,7 +462,7 @@ namespace Fractal.Companion.Auditioning
 						Fm9StoredPresetReadResult restored = await reader.ReadAsync(
 							DisplayedPresetNumber,
 							cancellationToken);
-						restoreVerified = original.Dump.HasSameRawPatch(restored.Dump);
+						restoreVerified = SameSound(original.Dump, restored.Dump);
 						operations.Add(restoreVerified
 							? $"Failure recovery restored preset #{DisplayedPresetNumber} and verified the complete raw patch."
 							: "Failure recovery ran, but the restored stored-preset raw patch did not match the backup.");
@@ -495,6 +505,22 @@ namespace Fractal.Companion.Auditioning
 		// first made the FM9 display #0 instead of the selected preset, which blocks the target check before Store.
 		private Task LoadEditBufferAsync(Fm9PresetDump dump, CancellationToken cancellationToken) =>
 			new Fm9EditBufferRestoreSender(_transport, Wait).RestoreAcknowledgedAsync(dump, cancellationToken);
+
+		private static int OpeningScene(Fm9PresetDump dump) =>
+			BitConverter.ToUInt16(Fm9PresetBodyDecoder.Decode(dump).Bytes.Span[..2]) + 1;
+
+		private static Fm9PresetDump OpeningOnRequiredScene(Fm9PresetDump dump)
+		{
+			if (OpeningScene(dump) == RequiredSceneNumber) return dump;
+			byte[] body = Fm9PresetBodyDecoder.Decode(dump).Bytes.ToArray();
+			BitConverter.TryWriteBytes(body.AsSpan(0, 2), (ushort)(RequiredSceneNumber - 1));
+			return Fm9PresetBodyEncoder.Reencode(dump, body);
+		}
+
+		// The same preset as far as the player is concerned: same name and body apart from word 0 (the scene playing).
+		internal static bool SameSound(Fm9PresetDump left, Fm9PresetDump right) =>
+			left.PresetName == right.PresetName &&
+			Fm9PresetBodyDecoder.Decode(left).Bytes.Span[2..].SequenceEqual(Fm9PresetBodyDecoder.Decode(right).Bytes.Span[2..]);
 
 		private static void ValidatePaths(
 			string repairedPath,

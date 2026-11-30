@@ -99,6 +99,21 @@ namespace Fractal.Fm9.Tests
 			Assert.Equal(index.Presets[0].Blocks.Count, Fm9PresetIndex.Load(file).Presets[0].Blocks.Count);
 		}
 
+		[DictionaryFact]
+		public void TheFm9sEmptyPlaceholderInAnOlderFormatReadsAsAnEmptyPreset()
+		{
+			// Slot 511 as read from the FM9: "<EMPTY>" in format 0x013A, older than any preset FracTone edits, with no blocks.
+			string placeholder = Fixtures.Path("fm9-empty-placeholder-013a.syx");
+
+			Fm9PresetIndex index = Fm9PresetIndex.Build([Write("511 _EMPTY_.syx", File.ReadAllBytes(placeholder))]);
+
+			Assert.Empty(index.Skipped);
+			Assert.Equal((int?)511, index.Presets.Single().Slot);
+			Assert.Empty(index.Presets.Single().Blocks);
+			Assert.Empty(Fm9Presets.Describe(placeholder).Blocks);
+			Assert.False(Fm9Diff.Compare(Fm9Presets.Load(placeholder), Fm9Presets.Load(Fixtures.Path("metallica-eight-scenes.syx"))).Same);
+		}
+
 		private string Write(string name, byte[] bytes)
 		{
 			string path = _folder.File(name);

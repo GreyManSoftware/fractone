@@ -230,19 +230,10 @@ namespace Fractal.Fm9
 					"another preset discards it. Nothing was changed.");
 			if (!SameBody((await Reader(transport).ReadAsync(EditBuffer, token)).Dump, captured))
 				throw new InvalidOperationException(BufferChanged);
-			// The verified store runs in Scene 1, and an imported buffer plays the scene its body word 0 names, so the stored
-			// copy is the capture naming Scene 1; the scene word is not part of the sound. Scene 1 is selected live (edits kept)
-			// for the store, and the scene showing comes back afterwards.
+			// The verified store runs in Scene 1 (the replacer stores the capture opening there), so Scene 1 is selected live
+			// (edits kept) for the store, and the scene showing comes back afterwards.
 			int showing = status.Scene;
 			bool moved = showing != Fm9StoredPresetReplacer.RequiredSceneNumber;
-			string stored = file;
-			byte[] body = Fm9PresetBodyDecoder.Decode(captured).Bytes.ToArray();
-			if (BitConverter.ToUInt16(body, 0) != Fm9StoredPresetReplacer.RequiredSceneNumber - 1)
-			{
-				BitConverter.TryWriteBytes(body.AsSpan(0, 2), (ushort)(Fm9StoredPresetReplacer.RequiredSceneNumber - 1));
-				stored = Path.Combine(StateFolder, "store-edit-buffer.syx");
-				Fm9Files.WriteAtomically(stored, Fm9PresetBodyEncoder.Reencode(captured, body).ToArray());
-			}
 			bool importing = false;
 			try
 			{
@@ -255,7 +246,7 @@ namespace Fractal.Fm9
 				}
 				importing = true;
 				Fm9StoredPresetReplacementReport done = await Replacer(transport, slot, selectsTarget: false)
-					.ReplaceAsync(stored, null, _settings.BackupFolder, ReportPath(slot), token);
+					.ReplaceAsync(file, null, _settings.BackupFolder, ReportPath(slot), token);
 				return Result(slot, file, done, moved
 					? [$"Selected Scene {Fm9StoredPresetReplacer.RequiredSceneNumber} for the verified store; Scene {showing} is selected again afterwards.", .. done.HardwareOperations]
 					: done.HardwareOperations);
@@ -357,9 +348,7 @@ namespace Fractal.Fm9
 
 		// Body word 0 is the scene playing (hardware-checked: selecting scene 3 set it to 2 and changed nothing else), so
 		// stepping through scenes is not an unsaved edit.
-		private static bool SameBody(Fm9PresetDump left, Fm9PresetDump right) =>
-			left.PresetName == right.PresetName &&
-			Fm9PresetBodyDecoder.Decode(left).Bytes.Span[2..].SequenceEqual(Fm9PresetBodyDecoder.Decode(right).Bytes.Span[2..]);
+		private static bool SameBody(Fm9PresetDump left, Fm9PresetDump right) => Fm9StoredPresetReplacer.SameSound(left, right);
 
 		private string DefaultReadPath(int slot, string name) =>
 			Path.Combine(_settings.WorkFolder, "reads", $"{slot:000} {FileName(name)} {Stamp()}.syx");
