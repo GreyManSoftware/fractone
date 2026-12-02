@@ -339,11 +339,22 @@ namespace Fractal.Fm9
 			{
 				if (SameBody(buffer, (await reader.ReadAsync(status.Preset, token)).Dump)) return;
 			}
-			catch (Fm9EmptyPresetSlotException) { }
+			catch (Fm9EmptyPresetSlotException)
+			{
+				// An erased slot has no stored copy to compare with. The FM9 shows it as a preset with no blocks, so a buffer
+				// that still holds none has nothing unsaved to lose.
+				if (HoldsNoBlocks(buffer)) return;
+			}
 			throw new InvalidOperationException(
 				$"The FM9's edit buffer ('{buffer.PresetName}' on preset {status.Preset}) has unsaved changes, made on the FM9, in FM9-Edit " +
 				"or live with these tools. Keep them (store_edit_buffer or Store on the FM9) or discard them on the FM9, or switch off " +
 				"refuseLoadIfBufferChanged, then try again.");
+		}
+
+		private static bool HoldsNoBlocks(Fm9PresetDump buffer)
+		{
+			try { return Fm9UploadedPreset.Read(buffer).Blocks.Count == 0; }
+			catch (Exception exception) when (exception is NotSupportedException or InvalidDataException) { return false; }
 		}
 
 		// Body word 0 is the scene playing (hardware-checked: selecting scene 3 set it to 2 and changed nothing else), so

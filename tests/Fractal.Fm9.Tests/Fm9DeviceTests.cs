@@ -157,6 +157,29 @@ namespace Fractal.Fm9.Tests
 			Assert.Equal(1, _fm9.Imports);
 		}
 
+		[DictionaryTheory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public async Task AnErasedSlotsEmptyBufferHasNothingToLoseButBlocksBuiltOnItDo(bool emptyBuffer)
+		{
+			string file = Write("usb.syx", _usb);
+			// Slot 510 is erased: the FM9 shows it as the <EMPTY> placeholder, unless someone has built blocks on it.
+			_fm9.Preset = 510;
+			_fm9.EditBuffer = emptyBuffer ? Fm9PresetDump.Parse(File.ReadAllBytes(Fixtures.Path("fm9-empty-placeholder-013a.syx"))) : _metallica;
+			Fm9Device device = Device(new Fm9Safeguards { RefuseLoadIfBufferChanged = true });
+
+			if (emptyBuffer)
+			{
+				await device.AuditionAsync(file, null, CancellationToken.None);
+				Assert.Equal(1, _fm9.Imports);
+			}
+			else
+			{
+				await Assert.ThrowsAsync<InvalidOperationException>(() => device.AuditionAsync(file, null, CancellationToken.None));
+				Assert.Equal(0, _fm9.Imports);
+			}
+		}
+
 		[DictionaryFact]
 		public async Task WhatTheToolsLoadedLastDoesNotCountAsUnsavedEdits()
 		{

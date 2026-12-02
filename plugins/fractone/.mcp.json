@@ -2,7 +2,7 @@
   "mcpServers": {
     "fractone": {
       "command": "dnx",
-      "args": ["FracTone@0.17.2"]
+      "args": ["FracTone@0.17.3"]
     }
   }
 }
