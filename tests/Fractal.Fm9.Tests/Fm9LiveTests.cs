@@ -29,6 +29,27 @@ namespace Fractal.Fm9.Tests
 		private IReadOnlyDictionary<string, string> Buffer(string channel) =>
 			Fm9Presets.GetChannel(Write("buffer.syx", _fm9.EditBuffer!), new("Amp", 1), channel);
 
+		[DictionaryTheory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public async Task TheToolsOwnLiveChangesAreNotUnsavedEditsButThePlayersStayProtected(bool playerEditedFirst)
+		{
+			// The live tools share the device's state folder, as the MCP server sets them up.
+			Fm9Live live = new(Connection(), Path.Combine(_folder.Root, ".state")) { Wait = (_, _) => Task.CompletedTask };
+			if (playerEditedFirst) _fm9.EditBuffer = _metallica.WithPresetName("Tweaked on the FM9");
+			await live.SetAsync(new("Amp", 1), new Dictionary<string, string> { ["Gain"] = "2.25" }, null, CancellationToken.None);
+			string other = Write("other.syx", _metallica.WithPresetName("Other"));
+			Fm9Device device = Device(new Fm9Safeguards { RefuseLoadIfBufferChanged = true });
+
+			if (playerEditedFirst)
+				await Assert.ThrowsAsync<InvalidOperationException>(() => device.AuditionAsync(other, null, CancellationToken.None));
+			else
+			{
+				await device.AuditionAsync(other, null, CancellationToken.None);
+				Assert.Equal("Other", _fm9.EditBuffer!.PresetName.Trim());
+			}
+		}
+
 		[DictionaryFact]
 		public async Task ASettingChangesLiveOnTheChannelTheBlockPlaysAndNothingIsStored()
 		{

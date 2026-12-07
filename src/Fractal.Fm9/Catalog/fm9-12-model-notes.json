@@ -1,5 +1,5 @@
 {
-  "Source": "Re-amped FM9 takes of one DI, measured band by band against each other and judged by ear (2026-10). Generic model and control behaviour, never settings for a particular song.",
+  "Source": "FM9 re-amp measurements and listening observations from a small set of rigs (2026-10 to 2026-12), plus explicitly labelled gear inferences. Generic model guidance, not universal cab rankings or settings for a particular song.",
   "Blocks": {
     "Amp": {
       "General": [
@@ -48,8 +48,8 @@
     },
     "Cab": {
       "General": [
-        "The cab IR and mic position set a high-gain tone's clarity more than any amp control. Mesa-style 4x12s (Recto, V30 or MC90 speakers) give a focused 2-4 kHz bite with a steep roll-off above 4 kHz; Marshall T75-style 4x12s (1960A, TV) carry 5-10 dB more 250 Hz-2 kHz and more fizz, so they sound muddier and fizzier on a tight rhythm.",
-        "For a tight Mesa 4x12, the factory York Audio Recto IRs '4x12 Recto ST 57M Brt YA' and '4x12 Recto ST 57V Brt YA' work well; any factory roster name is valid when copied exactly.",
+        "In the tested high-gain rigs, cab capture and mic position were major contributors to clarity and perceived smoothness. Choose the cab family from the source rig, then consider the specific factory capture and microphone voicing. The tested captures varied substantially: an early comparison favoured a Recto capture, while a later comparison favoured a Legacy T75. Do not universally reject T75 cabs as muddy or assume every Mesa capture is smoother. The specific cab and mic voicing can change perceived smoothness even when the amp settings stay identical.",
+        "For a tight Mesa 4x12, the factory York Audio Recto IRs '4x12 Recto ST 57M Brt YA' and '4x12 Recto ST 57V Brt YA' worked well in one tested rig. They are candidates for that family, not defaults for every high-gain recording; any factory roster name is valid when copied exactly.",
         "To tame fizz without losing bite, use the block's master High Cut 2 at about 8-10 kHz with a gentle High Cut Slope (6-12 dB/oct) rather than Presence or EQ cuts.",
         "DynaCab mode: the mic position (Dyna Cab) runs from cap (0, brightest and fizziest) to edge (10, darkest); about 4 is balanced for a close SM57 (Dynamic 1), and each 2 steps trades about 1 dB of bite for 4-5 dB less fizz."
       ]

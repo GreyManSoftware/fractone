@@ -27,12 +27,28 @@ namespace Fractal.Fm9
 		private const int EditBuffer = 0x3FFF;
 		private readonly Fm9Connection _connection;
 		private readonly Fm9LiveHistory? _history;
+		private readonly string? _stateFolder;
 
 		// With a state folder, every live change is recorded so it can be undone (Fm9LiveHistory).
 		public Fm9Live(Fm9Connection connection, string? stateFolder = null)
 		{
 			_connection = connection ?? throw new ArgumentNullException(nameof(connection));
 			_history = stateFolder is null ? null : new Fm9LiveHistory(stateFolder);
+			_stateFolder = stateFolder;
+		}
+
+		// A change these tools make live is not the player's unsaved edit. When the buffer held nothing unsaved before it, the
+		// result becomes "what these tools last loaded", so the load safeguard (Fm9Device) doesn't refuse over the tools' own
+		// work, e.g. levelling. Edits the player made underneath keep the buffer marked unsaved, so they stay protected.
+		private async Task<bool> NothingUnsavedAsync(IFractalMidiTransport transport, int preset, Fm9PresetDump buffer, CancellationToken token) =>
+			_stateFolder is not null && await Fm9Device.NothingUnsavedAsync(new Fm9StoredPresetReader(transport, delayAsync: Wait), buffer, preset,
+				Fm9Device.LastLoadFile(_stateFolder), token);
+
+		private async Task RememberAsync(IFractalMidiTransport transport, bool wasClean, Fm9PresetDump? after, CancellationToken token)
+		{
+			if (!wasClean || _stateFolder is null) return;
+			after ??= await ReadBufferAsync(transport, token);
+			Fm9Files.WriteAtomically(Fm9Device.LastLoadFile(_stateFolder), after.ToArray());
 		}
 
 		public Func<TimeSpan, CancellationToken, Task> Wait { get; init; } = Task.Delay;
@@ -69,6 +85,7 @@ namespace Fractal.Fm9
 				await Fm9Device.CheckFirmwareAsync(transport, token);
 				(int presetNumber, string presetName) = await CurrentPresetAsync(transport, token);
 				Fm9PresetDump before = await ReadBufferAsync(transport, token);
+				bool wasClean = await NothingUnsavedAsync(transport, presetNumber, before, token);
 				Fm9UploadedPreset preset = Fm9UploadedPreset.Read(before);
 				Fm9UploadedBlock target = Fm9Presets.Editable(preset, block);
 				(_, int playing, _) = await StateAsync(transport, target.EffectId, token);
@@ -136,6 +153,7 @@ namespace Fractal.Fm9
 				}
 
 				Fm9PresetDump after = await ReadBufferAsync(transport, token);
+				await RememberAsync(transport, wasClean, after, token);
 				Fm9UploadedPreset final = Fm9UploadedPreset.Read(after);
 				Fm9UploadedBlock finalBlock = final.Find(target.BlockType, target.Instance)!;
 				foreach ((int id, int word) in sent)
@@ -161,6 +179,7 @@ namespace Fractal.Fm9
 			{
 				(int presetNumber, string presetName) = await CurrentPresetAsync(transport, token);
 				Fm9PresetDump buffer = await ReadBufferAsync(transport, token);
+				bool wasClean = await NothingUnsavedAsync(transport, presetNumber, buffer, token);
 				Fm9UploadedBlock target = Fm9Presets.Editable(Fm9UploadedPreset.Read(buffer), block);
 				(int scene, int playing, bool off) = await StateAsync(transport, target.EffectId, token);
 				List<string> changes = [];
@@ -182,6 +201,7 @@ namespace Fractal.Fm9
 					changes.Add(wanted ? "bypassed" : "engaged");
 				}
 				(int sceneAfter, int channelAfter, bool bypassAfter) = await StateAsync(transport, target.EffectId, token);
+				if (changes.Count > 0) await RememberAsync(transport, wasClean, null, token);
 				if (changes.Count > 0)
 					Record(presetNumber, presetName, new Fm9LiveStep(DateTimeOffset.Now, $"{Fm9Presets.Name(target)} scene {scene}: {string.Join(", ", changes)}", [],
 						target.EffectId, channelAfter != playing ? playing : null, channelAfter != playing ? channelAfter : null,
@@ -222,6 +242,7 @@ namespace Fractal.Fm9
 				(int presetNumber, string presetName) = await CurrentPresetAsync(transport, token);
 				Fm9LiveHistoryState state = _history.For(presetNumber, presetName);
 				if (state.Steps.Count == 0) throw new InvalidOperationException($"There are no live edits to undo on preset {presetNumber} '{presetName}'.");
+				bool wasClean = await NothingUnsavedAsync(transport, presetNumber, await ReadBufferAsync(transport, token), token);
 				List<string> undone = [];
 				for (int count = 0; count < steps && state.Steps.Count > 0; count++)
 				{
@@ -242,6 +263,7 @@ namespace Fractal.Fm9
 					undone.Add(step.Description);
 				}
 				await Wait(TimeSpan.FromMilliseconds(300), token);
+				await RememberAsync(transport, wasClean, null, token);
 				_history.Save(state);
 				return (IReadOnlyList<string>)undone;
 			}, cancellationToken);
@@ -278,9 +300,11 @@ namespace Fractal.Fm9
 				Fm9LiveSnapshot snapshot = state.Snapshots.FirstOrDefault(candidate => candidate.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase))
 					?? throw new ArgumentException($"No snapshot called '{name}'. Snapshots: {string.Join(", ", state.Snapshots.Select(candidate => candidate.Name))}.");
 				Fm9PresetDump current = await ReadBufferAsync(transport, token);
+				bool wasClean = await NothingUnsavedAsync(transport, presetNumber, current, token);
 				string before = _history.NewSnapshotPath($"before restoring {snapshot.Name} {DateTime.Now:yyyyMMdd-HHmmss-fff}");
 				Fm9Files.WriteAtomically(before, current.ToArray());
 				await RestoreBufferAsync(transport, Fm9PresetDump.Parse(File.ReadAllBytes(snapshot.File)), token);
+				await RememberAsync(transport, wasClean, null, token);
 				state.Steps.Add(new Fm9LiveStep(DateTimeOffset.Now, $"restored snapshot '{snapshot.Name}'", [], Snapshot: before));
 				_history.Save(state);
 				return snapshot.Preset == presetNumber

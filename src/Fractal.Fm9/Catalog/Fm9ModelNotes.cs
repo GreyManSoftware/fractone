@@ -21,7 +21,7 @@ namespace Fractal.Companion.Catalog
 
 		public static string DescribeForPrompt()
 		{
-			StringBuilder text = new("FM9 model notes, measured on the hardware (generic behaviour, not settings for any song):");
+			StringBuilder text = new("FM9 model notes: limited-rig measurements, listening observations and labelled gear inferences (starting points, not universal rules or settings for any song):");
 			foreach ((string blockType, BlockNotes notes) in Blocks.Value)
 			{
 				foreach (string note in notes.General ?? [])

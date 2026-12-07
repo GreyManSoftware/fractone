@@ -38,8 +38,8 @@ namespace Fractal.Fm9
 		private Fm9StoredPresetReader Reader(IFractalMidiTransport transport) => new(transport, delayAsync: Wait);
 
 		private string StateFolder => Path.Combine(_settings.WorkFolder, ".state");
-		// What the FM9 held straight after these tools last loaded its edit buffer.
-		private string LastLoadPath => Path.Combine(StateFolder, "last-load.syx");
+		// What the FM9 held straight after these tools last loaded its edit buffer, or last changed it live (Fm9Live).
+		private string LastLoadPath => LastLoadFile(StateFolder);
 
 		public Task<Fm9Status> StatusAsync(CancellationToken cancellationToken) =>
 			_connection.RunAsync((transport, token) => StatusAsync(transport, token), cancellationToken);
@@ -327,29 +327,37 @@ namespace Fractal.Fm9
 					$"The FM9 runs firmware {firmware}; these tools write only under firmware {SupportedFirmwareMajor}. Reading still works.");
 		}
 
-		// With the safeguard on, a load goes ahead only when the edit buffer holds nothing unsaved: it matches what these
-		// tools last loaded, or the stored copy of the preset showing.
+		// With the safeguard on, a load goes ahead only when the edit buffer holds nothing unsaved.
 		private async Task CheckBufferAsync(IFractalMidiTransport transport, Fm9Status status, CancellationToken token)
 		{
 			if (!_settings.Safeguards.RefuseLoadIfBufferChanged) return;
 			Fm9StoredPresetReader reader = Reader(transport);
 			Fm9PresetDump buffer = (await reader.ReadAsync(EditBuffer, token)).Dump;
-			if (File.Exists(LastLoadPath) && SameBody(buffer, Fm9PresetDump.Parse(File.ReadAllBytes(LastLoadPath)))) return;
-			try
-			{
-				if (SameBody(buffer, (await reader.ReadAsync(status.Preset, token)).Dump)) return;
-			}
-			catch (Fm9EmptyPresetSlotException)
-			{
-				// An erased slot has no stored copy to compare with. The FM9 shows it as a preset with no blocks, so a buffer
-				// that still holds none has nothing unsaved to lose.
-				if (HoldsNoBlocks(buffer)) return;
-			}
+			if (await NothingUnsavedAsync(reader, buffer, status.Preset, LastLoadPath, token)) return;
 			throw new InvalidOperationException(
 				$"The FM9's edit buffer ('{buffer.PresetName}' on preset {status.Preset}) has unsaved changes, made on the FM9, in FM9-Edit " +
 				"or live with these tools. Keep them (store_edit_buffer or Store on the FM9) or discard them on the FM9, or switch off " +
 				"refuseLoadIfBufferChanged, then try again.");
 		}
+
+		// Nothing unsaved: the buffer matches what these tools last loaded or changed live, or the stored copy of the preset
+		// showing. An erased slot has no stored copy; the FM9 shows it as a preset with no blocks, so a buffer that still holds
+		// none has nothing to lose.
+		internal static async Task<bool> NothingUnsavedAsync(Fm9StoredPresetReader reader, Fm9PresetDump buffer, int preset,
+			string lastLoadPath, CancellationToken token)
+		{
+			if (File.Exists(lastLoadPath) && SameBody(buffer, Fm9PresetDump.Parse(File.ReadAllBytes(lastLoadPath)))) return true;
+			try
+			{
+				return SameBody(buffer, (await reader.ReadAsync(preset, token)).Dump);
+			}
+			catch (Fm9EmptyPresetSlotException)
+			{
+				return HoldsNoBlocks(buffer);
+			}
+		}
+
+		internal static string LastLoadFile(string stateFolder) => Path.Combine(stateFolder, "last-load.syx");
 
 		private static bool HoldsNoBlocks(Fm9PresetDump buffer)
 		{
