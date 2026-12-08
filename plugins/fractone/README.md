@@ -2,7 +2,7 @@
 
 **Unofficial tools for Fractal Audio's FM9** (Axe-Fx III and FM3 planned). Not affiliated with Fractal Audio Systems.
 
-Drive a Fractal Audio FM9 from an AI coding agent. An MCP server (`fractone-mcp`) and six skills let Claude Code, Pi or
+Drive a Fractal Audio FM9 from an AI coding agent. An MCP server (`fractone-mcp`) and six skills let Claude Code or
 any MCP client:
 
 - read, describe, back up, edit, audition, store and restore presets;
@@ -47,15 +47,6 @@ the most private option (or stops), and otherwise stops and says why, with a scr
 /plugin install fractone@fractone
 ```
 
-**Pi**
-
-```
-pi install npm:fractone
-```
-
-Pi has no permission prompts, so the package's extension asks you before any call that changes what the FM9 holds or
-plays (storing, auditioning, selecting a preset).
-
 **Any other MCP client:** run `dnx FracTone` as a stdio server.
 
 **Skills without the plugin.** With the server alone (Claude Desktop chat, Cursor, VS Code), each skill comes as a
@@ -88,4 +79,4 @@ HTTP: start `dnx FracTone --http` on the PC and point the agent at `http://host.
 `Authorization: Bearer <token>`. The token is in `%APPDATA%\fractone\http-token`. Share the work folder with the
 container so both sides see the same files.
 
-<!-- mcp-name: io.github.greymansoftware/fractone -->
+<!-- mcp-name: io.github.GreyManSoftware/fractone -->

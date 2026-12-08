@@ -1,0 +1,96 @@
+name: Publish
+
+# Publishes a release: the FracTone package to NuGet (what `dnx FracTone` and the plugin run), the server to the MCP
+# Registry, and the package to the GitHub release. No stored keys: NuGet and the registry both trust this workflow's
+# GitHub OIDC token. NuGet needs a Trusted Publishing policy for this repository and workflow file, and the repository
+# variable NUGET_USER set to the nuget.org account that owns the package.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write # attach the package to the release
+  id-token: write # NuGet and MCP Registry sign-in
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+env:
+  AVALONIA_TELEMETRY_OPTOUT: '1'
+  MCP_PUBLISHER_VERSION: v1.8.21
+
+jobs:
+  nuget:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content src/Fractone.Mcp/Fractone.Mcp.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $server = Get-Content src/Fractone.Mcp/.mcp/server.json -Raw | ConvertFrom-Json
+          if ($server.version -ne $version -or $server.packages[0].version -ne $version) { throw "server.json says $($server.version), the project $version." }
+          if ('${{ github.event_name }}' -eq 'release' -and '${{ github.event.release.tag_name }}' -ne "v$version") { throw "Release tag ${{ github.event.release.tag_name }} doesn't match v$version." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and test
+        run: |
+          dotnet build Fractone.slnx --configuration Release
+          dotnet test Fractone.slnx --configuration Release --no-build
+      - name: Pack
+        run: dotnet pack src/Fractone.Mcp/Fractone.Mcp.csproj --configuration Release --no-build --output artifacts
+      - name: NuGet sign-in
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push to NuGet
+        run: dotnet nuget push artifacts/*.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload ${{ github.event.release.tag_name }} (Get-ChildItem artifacts/*.nupkg).FullName --clobber
+
+  mcp-registry:
+    runs-on: ubuntu-latest
+    needs: nuget
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for NuGet to serve the package
+        # The registry checks the package exists on nuget.org (and its readme names the server), so wait for indexing.
+        run: |
+          id=fractone; version=${{ needs.nuget.outputs.version }}
+          for i in $(seq 1 60); do
+            if curl --silent --fail --output /dev/null "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.nuspec"; then exit 0; fi
+            sleep 30
+          done
+          echo "NuGet didn't serve FracTone $version within 30 minutes."; exit 1
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+      - name: Publish to the MCP Registry
+        working-directory: src/Fractone.Mcp/.mcp
+        run: |
+          ../../../mcp-publisher login github-oidc
+          ../../../mcp-publisher publish

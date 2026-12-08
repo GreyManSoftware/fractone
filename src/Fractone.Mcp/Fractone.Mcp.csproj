@@ -18,6 +18,11 @@
     <PackageType>McpServer</PackageType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Authors>GreyManSoftware</Authors>
+    <PackageProjectUrl>https://github.com/GreyManSoftware/fractone</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/GreyManSoftware/fractone</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>mcp;mcp-server;fractal-audio;fm9;guitar;presets</PackageTags>
     <Description>FracTone: unofficial tools for Fractal Audio&apos;s FM9 (Axe-Fx III and FM3 planned). Not affiliated with Fractal Audio Systems. An MCP server for presets, live control, FM9-Edit favourites, preset search, tone design and tone matching.</Description>
   </PropertyGroup>
 

@@ -2,7 +2,7 @@
 
 **Unofficial tools for Fractal Audio's FM9** (Axe-Fx III and FM3 planned). Not affiliated with Fractal Audio Systems.
 
-An MCP server and agent skills for the Fractal Audio FM9. With them, an AI agent such as Claude Code or Pi can read,
+An MCP server and agent skills for the Fractal Audio FM9. With them, an AI agent such as Claude Code can read,
 back up, edit, audition, store and restore presets. It can also save and apply FM9-Edit favourites, search every
 preset, design presets from a description of a tone, and match a preset to a recording.
 
